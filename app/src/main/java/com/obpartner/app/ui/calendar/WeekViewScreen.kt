@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obpartner.app.calendar.CalendarDisplayFormatter
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.calendar.ColorUtils
 import com.obpartner.app.calendar.EventOverlapCalculator
@@ -128,6 +129,7 @@ fun WeekViewScreen(
                     AllDayEventsRow(
                         weekDates = weekDates,
                         allDayEventsByDate = allDayEventsByDate,
+                        settings = settings,
                         isDark = isDark,
                         colorMap = colorMap,
                         onEventClick = onEventClick
@@ -226,9 +228,7 @@ fun WeekViewScreen(
                                         val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
                                         val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                                         val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
-                                        val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
-                                        val showExtra = (event.extraData["_show_content"]?.toString()?.toBooleanStrictOrNull() ?: settings.showContent)
-                                        val customFields = event.extraData["_display_fields"]?.toString()?.takeIf { it.isNotBlank() } ?: settings.displayFields
+                                        val formatted = CalendarDisplayFormatter.format(event, settings)
 
                                         Box(
                                             modifier = Modifier
@@ -244,33 +244,32 @@ fun WeekViewScreen(
                                         ) {
                                             Column(modifier = Modifier.fillMaxSize()) {
                                                 Text(
-                                                    text = displayTitle,
-                                                    color = textColor,
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = "${CalendarUtils.formatTime(Date(event.start))} - ${CalendarUtils.formatTime(Date(event.end))}",
-                                                    color = textColor.copy(alpha = 0.85f),
+                                                    text = formatted.timeRange,
+                                                    color = textColor.copy(alpha = 0.88f),
                                                     fontSize = 8.sp,
+                                                    fontWeight = FontWeight.SemiBold,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                if (showExtra && itemHeight >= 46.dp) {
-                                                    val fieldKeys = customFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                                                    for (fKey in fieldKeys) {
-                                                        val fVal = event.extraData[fKey]?.toString()
-                                                        if (!fVal.isNullOrBlank() && fVal != displayTitle) {
-                                                            Text(
-                                                                text = "$fKey: $fVal",
-                                                                color = textColor.copy(alpha = 0.78f),
-                                                                fontSize = 7.5.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
+                                                if (formatted.primaryContent.isNotBlank()) {
+                                                    Text(
+                                                        text = formatted.primaryContent,
+                                                        color = textColor,
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (itemHeight >= 46.dp) {
+                                                    for (line in formatted.detailLines) {
+                                                        Text(
+                                                            text = line,
+                                                            color = textColor.copy(alpha = 0.8f),
+                                                            fontSize = 7.5.sp,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                     }
                                                 }
                                             }
@@ -370,6 +369,7 @@ private fun WeekHeaderRow(weekDates: List<Date>) {
 private fun AllDayEventsRow(
     weekDates: List<Date>,
     allDayEventsByDate: Map<Date, List<CalendarEvent>>,
+    settings: AppSettings,
     isDark: Boolean,
     colorMap: Map<String, String>,
     onEventClick: (CalendarEvent) -> Unit
@@ -394,7 +394,7 @@ private fun AllDayEventsRow(
                         val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
                         val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                         val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
-                        val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
+                        val formatted = CalendarDisplayFormatter.format(event, settings)
 
                         Box(
                             modifier = Modifier
@@ -407,7 +407,7 @@ private fun AllDayEventsRow(
                                 .padding(2.dp)
                         ) {
                             Text(
-                                text = displayTitle,
+                                text = formatted.primaryContent,
                                 fontSize = 9.sp,
                                 color = textColor,
                                 maxLines = 1,

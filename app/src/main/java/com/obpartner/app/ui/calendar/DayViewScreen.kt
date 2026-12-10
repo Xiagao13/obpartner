@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obpartner.app.calendar.CalendarDisplayFormatter
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.calendar.ColorUtils
 import com.obpartner.app.calendar.EventOverlapCalculator
@@ -163,7 +164,7 @@ fun DayViewScreen(
                         val bgColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
                         val borderColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                         val textColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
-                        val displayTitle = if (ev.displayText.isNotBlank()) ev.displayText else ev.title
+                        val formatted = CalendarDisplayFormatter.format(ev, settings)
 
                         Box(
                             modifier = Modifier
@@ -175,7 +176,14 @@ fun DayViewScreen(
                                 .clickable { onEventClick(ev) }
                                 .padding(6.dp)
                         ) {
-                            Text(text = displayTitle, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = "全天 · ${formatted.compactInline}",
+                                color = textColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -262,9 +270,7 @@ fun DayViewScreen(
                         val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
                         val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                         val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
-                        val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
-                        val showExtra = (event.extraData["_show_content"]?.toString()?.toBooleanStrictOrNull() ?: settings.showContent)
-                        val customFields = event.extraData["_display_fields"]?.toString()?.takeIf { it.isNotBlank() } ?: settings.displayFields
+                        val formatted = CalendarDisplayFormatter.format(event, settings)
 
                         Box(
                             modifier = Modifier
@@ -280,33 +286,32 @@ fun DayViewScreen(
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Text(
-                                    text = displayTitle,
-                                    color = textColor,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${CalendarUtils.formatTime(Date(event.start))} - ${CalendarUtils.formatTime(Date(event.end))}",
-                                    color = textColor.copy(alpha = 0.85f),
+                                    text = formatted.timeRange,
+                                    color = textColor.copy(alpha = 0.88f),
                                     fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (showExtra && itemHeight >= 55.dp) {
-                                    val fieldKeys = customFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                                    for (fKey in fieldKeys) {
-                                        val fVal = event.extraData[fKey]?.toString()
-                                        if (!fVal.isNullOrBlank() && fVal != displayTitle) {
-                                            Text(
-                                                text = "$fKey: $fVal",
-                                                color = textColor.copy(alpha = 0.78f),
-                                                fontSize = 9.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                if (formatted.primaryContent.isNotBlank()) {
+                                    Text(
+                                        text = formatted.primaryContent,
+                                        color = textColor,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (itemHeight >= 55.dp) {
+                                    for (line in formatted.detailLines) {
+                                        Text(
+                                            text = line,
+                                            color = textColor.copy(alpha = 0.82f),
+                                            fontSize = 9.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }

@@ -16,9 +16,9 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import com.obpartner.app.calendar.CalendarDisplayFormatter
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.calendar.ColorUtils
-import com.obpartner.app.calendar.LunarHelper
 import com.obpartner.app.calendar.WidgetThemeConfig
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.AppSettings
@@ -28,8 +28,8 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 桌面日历微件原子组件库
- * 全部使用原生 Column / Row 静态渲染（彻底弃用 LazyColumn，杜绝国产桌面 ListView 塌陷空白 Bug）
+ * 桌面日历微件组件库（真正的日/周/月历网格与时间轴视图）
+ * 全部使用原生 Column / Row 静态渲染（零 LazyColumn，且每个容器子节点 <= 8，杜绝国产桌面塌陷空白与 RemoteViews 上限异常）
  */
 object CalendarWidgetComponents {
 
@@ -39,9 +39,9 @@ object CalendarWidgetComponents {
         theme: WidgetThemeConfig,
         compact: Boolean = false
     ) {
-        val hPad = if (compact) 5.dp else 7.dp
-        val vPad = if (compact) 2.dp else 4.dp
-        val fontSize = if (compact) 9.5.sp else 11.sp
+        val hPad = if (compact) 4.dp else 6.dp
+        val vPad = if (compact) 2.dp else 3.5.dp
+        val fontSize = if (compact) 9.sp else 10.5.sp
 
         Row(verticalAlignment = Alignment.CenterVertically) {
             NavBtn("◀", "nav_prev", widgetKind, theme.subText, theme.cardBg, hPad, vPad, fontSize)
@@ -94,14 +94,14 @@ object CalendarWidgetComponents {
         theme: WidgetThemeConfig,
         compact: Boolean = false
     ) {
-        val hPad = if (compact) 5.dp else 7.dp
-        val vPad = if (compact) 2.dp else 4.dp
-        val fontSize = if (compact) 9.5.sp else 11.sp
+        val hPad = if (compact) 4.5.dp else 6.5.dp
+        val vPad = if (compact) 2.dp else 3.5.dp
+        val fontSize = if (compact) 9.sp else 10.5.sp
 
         Row(
             modifier = GlanceModifier
                 .background(theme.cardBg)
-                .cornerRadius(7.dp)
+                .cornerRadius(6.dp)
                 .padding(1.5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -110,7 +110,7 @@ object CalendarWidgetComponents {
                 Box(
                     modifier = GlanceModifier
                         .background(if (isActive) theme.accent else Color.Transparent)
-                        .cornerRadius(5.dp)
+                        .cornerRadius(4.5.dp)
                         .clickable(
                             actionRunCallback<CalendarWidgetAction>(
                                 actionParametersOf(
@@ -138,36 +138,28 @@ object CalendarWidgetComponents {
     }
 
     /**
-     * 单条日程卡片（原生 Row 渲染）：始终清晰展示具体日程标题 + 精确起止时间
+     * 日视图时间轴卡片：左侧精确时间（起止时间）+ 彩色色条 + 右侧约定展示内容（默认不显示文件名）
      */
     @Composable
-    fun EventCard(
+    fun DayTimelineCard(
         event: CalendarEvent,
         theme: WidgetThemeConfig,
         storageManager: StorageManager,
         settings: AppSettings,
         colorMap: Map<String, String>,
-        showDate: Boolean = false,
         showExtraFields: Boolean = false,
         compact: Boolean = false
     ) {
         val openIntent = storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath)
-        val datePrefix = SimpleDateFormat("M/d", Locale.getDefault()).format(Date(event.start))
-        val timeRange = "${CalendarUtils.formatTime(Date(event.start))}-${CalendarUtils.formatTime(Date(event.end))}"
-        val timeText = when {
-            event.isAllDay && showDate -> "$datePrefix 全天"
-            event.isAllDay -> "全天"
-            showDate -> "$datePrefix $timeRange"
-            else -> timeRange
-        }
-
+        val formatted = CalendarDisplayFormatter.format(event, settings)
         val accentColor = ColorUtils.stringToColor(
             event.colorValue,
             isDark = theme.id != "light",
             mode = "border",
             colorMap = colorMap
         )
-        val titleText = event.displayText.ifBlank { event.title }
+        val startStr = if (event.isAllDay) "全天" else CalendarUtils.formatTime(Date(event.start))
+        val endStr = if (event.isAllDay) "" else CalendarUtils.formatTime(Date(event.end))
 
         Row(
             modifier = GlanceModifier
@@ -179,82 +171,85 @@ object CalendarWidgetComponents {
                 .clickable(actionStartActivity(openIntent)),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // 左侧时间列
+            Column(
+                modifier = GlanceModifier.width(if (compact) 34.dp else 38.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = startStr,
+                    style = TextStyle(
+                        color = ColorProvider(theme.highlight),
+                        fontSize = if (compact) 8.5.sp else 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    maxLines = 1
+                )
+                if (endStr.isNotEmpty()) {
+                    Text(
+                        text = endStr,
+                        style = TextStyle(
+                            color = ColorProvider(theme.subText),
+                            fontSize = if (compact) 7.5.sp else 8.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Spacer(modifier = GlanceModifier.width(5.dp))
+
+            // 彩色日程色条
             Box(
                 modifier = GlanceModifier
-                    .width(3.5.dp)
-                    .height(if (showExtraFields) 30.dp else if (compact) 20.dp else 24.dp)
+                    .width(3.dp)
+                    .height(if (showExtraFields && formatted.detailLines.isNotEmpty()) 28.dp else if (compact) 20.dp else 24.dp)
                     .background(accentColor)
                     .cornerRadius(2.dp)
             ) {}
 
             Spacer(modifier = GlanceModifier.width(6.dp))
 
+            // 右侧约定展示内容（不显示文件名）
             Column(modifier = GlanceModifier.defaultWeight()) {
                 Text(
-                    text = titleText,
+                    text = formatted.primaryContent,
                     style = TextStyle(
                         color = ColorProvider(theme.headerText),
-                        fontSize = if (compact) 10.5.sp else 11.5.sp,
+                        fontSize = if (compact) 10.sp else 11.5.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     maxLines = 1
                 )
-                Text(
-                    text = timeText,
-                    style = TextStyle(
-                        color = ColorProvider(theme.highlight),
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
-                    maxLines = 1
-                )
-                if (showExtraFields) {
-                    val customFields = event.extraData["_display_fields"]?.toString()?.takeIf { it.isNotBlank() }
-                        ?: settings.displayFields
-                    val extraText = customFields.split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .mapNotNull { key ->
-                            val v = event.extraData[key]?.toString()
-                            if (!v.isNullOrBlank() && v != titleText) "$key: $v" else null
-                        }
-                        .joinToString(" • ")
-                    if (extraText.isNotBlank()) {
-                        Text(
-                            text = extraText,
-                            style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
-                            maxLines = 1
-                        )
-                    }
+                if (showExtraFields && formatted.detailLines.isNotEmpty()) {
+                    Text(
+                        text = formatted.detailLines.joinToString(" · "),
+                        style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
+                        maxLines = 1
+                    )
                 }
             }
-
-            Text(
-                text = "↗",
-                style = TextStyle(color = ColorProvider(theme.accent), fontSize = 10.sp)
-            )
         }
     }
 
     /**
-     * 原生 Column 静态日程列表（彻底替代 LazyColumn，100% 稳定渲染）
+     * 真正的日视图时间轴列表：严格只展示目标日期当天的日程，绝不乱抓其他天的未来日程
      */
     @Composable
-    fun EventListColumn(
+    fun DayTimelineList(
         events: List<CalendarEvent>,
         maxItems: Int,
         theme: WidgetThemeConfig,
         storageManager: StorageManager,
         settings: AppSettings,
         colorMap: Map<String, String>,
-        showDate: Boolean = false,
         showExtraFields: Boolean = false,
         compact: Boolean = false,
-        emptyText: String = "暂无日程安排 🎉"
+        emptyText: String = "当日无日程"
     ) {
         if (events.isEmpty()) {
             Box(
-                modifier = GlanceModifier.fillMaxWidth().padding(vertical = 10.dp),
+                modifier = GlanceModifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -269,20 +264,19 @@ object CalendarWidgetComponents {
         Column(modifier = GlanceModifier.fillMaxWidth()) {
             val visible = events.take(maxItems)
             for (ev in visible) {
-                EventCard(
+                DayTimelineCard(
                     event = ev,
                     theme = theme,
                     storageManager = storageManager,
                     settings = settings,
                     colorMap = colorMap,
-                    showDate = showDate,
                     showExtraFields = showExtraFields,
                     compact = compact
                 )
             }
             if (events.size > maxItems) {
                 Text(
-                    text = "还有 ${events.size - maxItems} 项日程，点标题进入 App 查看",
+                    text = "+${events.size - maxItems} 项更多日程",
                     style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.sp),
                     maxLines = 1,
                     modifier = GlanceModifier.padding(top = 2.dp)
@@ -291,103 +285,140 @@ object CalendarWidgetComponents {
         }
     }
 
+    /**
+     * 真正的 7 列并排周视图网格（一~日 7 列，每列内部直接展示当天的时间 + 约定内容色块，点击色块直达 Obsidian）
+     */
     @Composable
-    fun WeekStrip(
+    fun WeekCalendarGrid(
+        modifier: GlanceModifier,
         state: CalendarWidgetUiState,
-        widgetKind: String,
-        theme: WidgetThemeConfig
+        theme: WidgetThemeConfig,
+        storageManager: StorageManager,
+        settings: AppSettings,
+        colorMap: Map<String, String>,
+        maxEventsPerDay: Int = 4,
+        compact: Boolean = false
     ) {
         val dayFmt = SimpleDateFormat("d", Locale.getDefault())
         val weekFmt = SimpleDateFormat("E", Locale.CHINESE)
+        val isDark = theme.id != "light"
 
-        Row(
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(theme.cardBg)
-                .cornerRadius(6.dp)
-                .padding(vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(modifier = modifier) {
             state.weekDates.forEach { date ->
                 val isToday = CalendarUtils.isSameDay(date, state.today)
-                val isSelected = state.selectedDate != null && CalendarUtils.isSameDay(date, state.selectedDate)
-                val hasEvents = state.hasEventsOn(date)
-                val dateLunar = LunarHelper.getLunarDetails(date)
-
-                val bg = when {
-                    isSelected -> theme.accent
-                    isToday -> theme.accent.copy(alpha = 0.45f)
-                    else -> Color.Transparent
-                }
+                val dayEvents = state.eventsOn(date)
+                val colBg = if (isToday) theme.accent.copy(alpha = 0.14f) else theme.cardBg.copy(alpha = 0.45f)
 
                 Column(
                     modifier = GlanceModifier
                         .defaultWeight()
-                        .padding(horizontal = 1.dp, vertical = 2.dp)
-                        .background(bg)
-                        .cornerRadius(4.dp)
-                        .clickable(
-                            actionRunCallback<CalendarWidgetAction>(
-                                actionParametersOf(
-                                    CalendarWidgetAction.actionKey to "select_day",
-                                    CalendarWidgetAction.dateTsKey to (if (isSelected) 0L else date.time),
-                                    CalendarWidgetAction.widgetKindKey to widgetKind
-                                )
-                            )
-                        ),
+                        .fillMaxHeight()
+                        .padding(horizontal = 1.dp)
+                        .background(colBg)
+                        .cornerRadius(5.dp)
+                        .padding(horizontal = 1.5.dp, vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(
-                        text = weekFmt.format(date).replace("周", ""),
-                        style = TextStyle(
-                            color = ColorProvider(if (isSelected || isToday) Color.White else theme.subText),
-                            fontSize = 8.sp
-                        ),
-                        maxLines = 1
-                    )
-                    Text(
-                        text = dayFmt.format(date),
-                        style = TextStyle(
-                            color = ColorProvider(if (isSelected || isToday) Color.White else theme.headerText),
-                            fontSize = 10.sp,
-                            fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.Normal
-                        ),
-                        maxLines = 1
-                    )
-                    if (hasEvents) {
+                    // 列头：星期 + 日期数字
+                    Column(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .background(if (isToday) theme.accent else Color.Transparent)
+                            .cornerRadius(4.dp)
+                            .padding(vertical = 1.5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Text(
-                            text = "•",
+                            text = weekFmt.format(date).replace("周", ""),
                             style = TextStyle(
-                                color = ColorProvider(if (isSelected) Color.White else theme.highlight),
-                                fontSize = 8.sp,
+                                color = ColorProvider(if (isToday) Color.White else theme.subText),
+                                fontSize = if (compact) 7.5.sp else 8.sp
+                            ),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = dayFmt.format(date),
+                            style = TextStyle(
+                                color = ColorProvider(if (isToday) Color.White else theme.headerText),
+                                fontSize = if (compact) 9.sp else 10.sp,
                                 fontWeight = FontWeight.Bold
                             ),
                             maxLines = 1
                         )
-                    } else {
-                        dateLunar.holidayStatus?.let { status ->
+                    }
+
+                    // 分隔细线
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .height(0.5.dp)
+                            .background(theme.dividerColor)
+                    ) {}
+
+                    // 当天具体日程块（直接落在对应星期列内）
+                    val visible = dayEvents.take(maxEventsPerDay)
+                    for (ev in visible) {
+                        val openIntent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
+                        val formatted = CalendarDisplayFormatter.format(ev, settings)
+                        val borderColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                        val pillBg = borderColor.copy(alpha = if (isDark) 0.28f else 0.18f)
+
+                        Column(
+                            modifier = GlanceModifier
+                                .fillMaxWidth()
+                                .padding(vertical = 1.dp)
+                                .background(pillBg)
+                                .cornerRadius(3.dp)
+                                .padding(horizontal = 2.dp, vertical = if (compact) 1.dp else 2.dp)
+                                .clickable(actionStartActivity(openIntent))
+                        ) {
                             Text(
-                                text = if (status == "work") "班" else "休",
+                                text = formatted.startTime,
                                 style = TextStyle(
-                                    color = ColorProvider(if (status == "work") theme.subText else Color(0xFFFF5252)),
-                                    fontSize = 7.sp,
+                                    color = ColorProvider(borderColor),
+                                    fontSize = if (compact) 6.5.sp else 7.sp,
                                     fontWeight = FontWeight.Bold
                                 ),
                                 maxLines = 1
                             )
-                        } ?: Spacer(modifier = GlanceModifier.height(8.dp))
+                            Text(
+                                text = formatted.primaryContent,
+                                style = TextStyle(
+                                    color = ColorProvider(theme.headerText),
+                                    fontSize = if (compact) 7.5.sp else 8.sp,
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    if (dayEvents.size > maxEventsPerDay) {
+                        Text(
+                            text = "+${dayEvents.size - maxEventsPerDay}",
+                            style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 7.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
                     }
                 }
             }
         }
     }
 
+    /**
+     * 真正的 7×5/6 月历网格：每个日期格内直接绘制日期数字 + 彩色日程标签（约定内容），还原真实月视图
+     */
     @Composable
-    fun MonthGrid(
+    fun MonthCalendarGrid(
+        modifier: GlanceModifier,
         state: CalendarWidgetUiState,
         weekStartsOn: String,
         widgetKind: String,
-        theme: WidgetThemeConfig
+        theme: WidgetThemeConfig,
+        settings: AppSettings,
+        colorMap: Map<String, String>,
+        maxPillsPerCell: Int = 2
     ) {
         val cells = state.monthCells
         val totalRows = if (cells.size >= 42 && cells.subList(35, 42).none { it.isCurrentMonth }) 5 else 6
@@ -397,8 +428,10 @@ object CalendarWidgetComponents {
             listOf("一", "二", "三", "四", "五", "六", "日")
         }
         val dayFmt = SimpleDateFormat("d", Locale.getDefault())
+        val isDark = theme.id != "light"
 
-        Column(modifier = GlanceModifier.fillMaxWidth()) {
+        Column(modifier = modifier) {
+            // 星期标题行
             Row(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 2.dp)) {
                 weekLabels.forEach { label ->
                     Box(modifier = GlanceModifier.defaultWeight(), contentAlignment = Alignment.Center) {
@@ -411,36 +444,41 @@ object CalendarWidgetComponents {
                 }
             }
 
+            // 5 或 6 行日期格（铺满整个网格高度，每格内直接显示彩色日程条）
             for (row in 0 until totalRows) {
-                Row(modifier = GlanceModifier.fillMaxWidth().padding(vertical = 1.dp)) {
+                Row(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .defaultWeight()
+                        .padding(vertical = 0.5.dp)
+                ) {
                     for (col in 0 until 7) {
                         val idx = row * 7 + col
                         if (idx < cells.size) {
                             val cell = cells[idx]
                             val isToday = cell.isToday
                             val isSelected = state.selectedDate != null && CalendarUtils.isSameDay(cell.date, state.selectedDate)
-                            val hasEvents = state.hasEventsOn(cell.date)
+                            val dayEvents = state.eventsOn(cell.date)
 
                             val cellBg = when {
-                                isSelected -> theme.accent
-                                isToday -> theme.accent.copy(alpha = 0.45f)
-                                hasEvents -> theme.highlight.copy(alpha = 0.20f)
-                                else -> Color.Transparent
+                                isSelected -> theme.accent.copy(alpha = 0.28f)
+                                isToday -> theme.accent.copy(alpha = 0.14f)
+                                else -> theme.cardBg.copy(alpha = if (cell.isCurrentMonth) 0.40f else 0.15f)
                             }
-                            val textColor = when {
-                                isSelected || isToday -> Color.White
-                                hasEvents -> theme.highlight
+                            val numColor = when {
+                                isToday || isSelected -> Color.White
                                 cell.isCurrentMonth -> theme.headerText
                                 else -> theme.subText.copy(alpha = 0.35f)
                             }
 
-                            Box(
+                            Column(
                                 modifier = GlanceModifier
                                     .defaultWeight()
+                                    .fillMaxHeight()
                                     .padding(horizontal = 0.5.dp)
                                     .background(cellBg)
-                                    .cornerRadius(4.dp)
-                                    .padding(vertical = 2.dp)
+                                    .cornerRadius(3.5.dp)
+                                    .padding(horizontal = 1.dp, vertical = 1.dp)
                                     .clickable(
                                         actionRunCallback<CalendarWidgetAction>(
                                             actionParametersOf(
@@ -450,17 +488,61 @@ object CalendarWidgetComponents {
                                             )
                                         )
                                     ),
-                                contentAlignment = Alignment.Center
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = dayFmt.format(cell.date),
-                                    style = TextStyle(
-                                        color = ColorProvider(textColor),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = if (isToday || isSelected || hasEvents) FontWeight.Bold else FontWeight.Normal
-                                    ),
-                                    maxLines = 1
-                                )
+                                // 日期数字
+                                Box(
+                                    modifier = GlanceModifier
+                                        .background(if (isToday || isSelected) theme.accent else Color.Transparent)
+                                        .cornerRadius(6.dp)
+                                        .padding(horizontal = 3.dp, vertical = 0.5.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = dayFmt.format(cell.date),
+                                        style = TextStyle(
+                                            color = ColorProvider(numColor),
+                                            fontSize = 8.sp,
+                                            fontWeight = if (isToday || isSelected) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        maxLines = 1
+                                    )
+                                }
+
+                                // 格内直接绘制彩色日程标签（约定展示内容，不显示文件名）
+                                val visiblePills = dayEvents.take(maxPillsPerCell)
+                                for (ev in visiblePills) {
+                                    val formatted = CalendarDisplayFormatter.format(ev, settings)
+                                    val borderColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                                    val pillBg = borderColor.copy(alpha = if (isDark) 0.32f else 0.22f)
+
+                                    Box(
+                                        modifier = GlanceModifier
+                                            .fillMaxWidth()
+                                            .padding(top = 1.dp)
+                                            .background(pillBg)
+                                            .cornerRadius(2.dp)
+                                            .padding(horizontal = 1.5.dp, vertical = 0.5.dp)
+                                    ) {
+                                        Text(
+                                            text = formatted.primaryContent,
+                                            style = TextStyle(
+                                                color = ColorProvider(theme.headerText),
+                                                fontSize = 6.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                if (dayEvents.size > maxPillsPerCell) {
+                                    Text(
+                                        text = "+${dayEvents.size - maxPillsPerCell}",
+                                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 6.5.sp, fontWeight = FontWeight.Bold),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }

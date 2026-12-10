@@ -29,7 +29,7 @@ object CalendarWidgetKeys {
 }
 
 /**
- * 纯不可变日历微件状态快照，所有日期与过滤运算在此一次性完成，UI 层零计算
+ * 纯不可变日历微件状态快照，所有日期与按日分组索引在此一次性完成，UI 层零计算
  */
 data class CalendarWidgetUiState(
     val viewMode: String,
@@ -49,10 +49,11 @@ data class CalendarWidgetUiState(
     val weekEvents: List<CalendarEvent>,
     val monthEvents: List<CalendarEvent>,
     val selectedDayEvents: List<CalendarEvent>,
-    val upcomingEvents: List<CalendarEvent>,
-    val eventDayKeys: Set<String>
+    val eventsByDayKey: Map<String, List<CalendarEvent>>
 ) {
-    fun hasEventsOn(date: Date): Boolean = eventDayKeys.contains(dayKey(date))
+    fun eventsOn(date: Date): List<CalendarEvent> = eventsByDayKey[dayKey(date)].orEmpty()
+
+    fun hasEventsOn(date: Date): Boolean = eventsByDayKey.containsKey(dayKey(date))
 
     companion object {
         fun dayKey(date: Date): String {
@@ -78,13 +79,14 @@ object CalendarWidgetStateBuilder {
         val selectedDate = if (selectedDayTs > 0L) Date(selectedDayTs) else null
 
         val today = Date()
-        val nowMs = today.time
-        val todayStartTs = dayStartMillis(today)
 
-        val eventDayKeys = HashSet<String>(events.size.coerceAtLeast(16))
+        // 按日期建立 O(1) 分组索引（每格按开始时间升序），供真正月历网格与7列周历网格直接渲染
+        val grouped = HashMap<String, MutableList<CalendarEvent>>(events.size.coerceAtLeast(16))
         for (ev in events) {
-            eventDayKeys.add(CalendarWidgetUiState.dayKey(Date(ev.start)))
+            val key = CalendarWidgetUiState.dayKey(Date(ev.start))
+            grouped.getOrPut(key) { mutableListOf() }.add(ev)
         }
+        val eventsByDayKey = grouped.mapValues { (_, list) -> list.sortedBy { it.start } }
 
         val targetDay = Calendar.getInstance().apply {
             time = today
@@ -93,26 +95,15 @@ object CalendarWidgetStateBuilder {
         val targetDayLunar = LunarHelper.getLunarDetails(targetDay)
         val todayLunar = if (dayOffset == 0) targetDayLunar else LunarHelper.getLunarDetails(today)
 
-        val dayEvents = events
-            .filter { CalendarUtils.isSameDay(Date(it.start), targetDay) }
-            .sortedBy { it.start }
-
-        val todayEvents = if (dayOffset == 0) {
-            dayEvents
-        } else {
-            events.filter { CalendarUtils.isSameDay(Date(it.start), today) }.sortedBy { it.start }
-        }
+        val dayEvents = eventsByDayKey[CalendarWidgetUiState.dayKey(targetDay)].orEmpty()
+        val todayEvents = eventsByDayKey[CalendarWidgetUiState.dayKey(today)].orEmpty()
 
         val targetWeekDate = Calendar.getInstance().apply {
             time = today
             add(Calendar.WEEK_OF_YEAR, weekOffset)
         }.time
         val weekDates = CalendarUtils.getWeekDates(targetWeekDate, weekStartsOn)
-        val weekStartTs = dayStartMillis(weekDates.first())
-        val weekEndTs = dayEndMillis(weekDates.last())
-        val weekEvents = events
-            .filter { it.start in weekStartTs..weekEndTs }
-            .sortedBy { it.start }
+        val weekEvents = weekDates.flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it)].orEmpty() }
 
         val targetMonthCal = Calendar.getInstance().apply {
             time = today
@@ -121,32 +112,15 @@ object CalendarWidgetStateBuilder {
         }
         val targetMonthDate = targetMonthCal.time
         val monthCells = CalendarUtils.generateMonthCells(targetMonthDate, weekStartsOn)
-        val monthStartTs = dayStartMillis(targetMonthDate)
-        val monthEndCal = Calendar.getInstance().apply {
-            time = targetMonthDate
-            set(Calendar.DAY_OF_MONTH, getActualMaximum(Calendar.DAY_OF_MONTH))
-        }
-        val monthEndTs = dayEndMillis(monthEndCal.time)
-        val monthEvents = events
-            .filter { it.start in monthStartTs..monthEndTs }
-            .sortedBy { it.start }
+        val monthEvents = monthCells
+            .filter { it.isCurrentMonth }
+            .flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it.date)].orEmpty() }
 
         val selectedDayEvents = if (selectedDate != null) {
-            events
-                .filter { CalendarUtils.isSameDay(Date(it.start), selectedDate) }
-                .sortedBy { it.start }
+            eventsByDayKey[CalendarWidgetUiState.dayKey(selectedDate)].orEmpty()
         } else {
             emptyList()
         }
-
-        // 近期未结束日程（优先展示尚未结束的日程，若今日全部结束则展示今天及之后）
-        val upcomingEvents = events
-            .filter { it.end >= nowMs }
-            .sortedBy { it.start }
-            .ifEmpty {
-                events.filter { it.end >= todayStartTs }.sortedBy { it.start }
-            }
-            .take(8)
 
         return CalendarWidgetUiState(
             viewMode = viewMode,
@@ -166,26 +140,9 @@ object CalendarWidgetStateBuilder {
             weekEvents = weekEvents,
             monthEvents = monthEvents,
             selectedDayEvents = selectedDayEvents,
-            upcomingEvents = upcomingEvents,
-            eventDayKeys = eventDayKeys
+            eventsByDayKey = eventsByDayKey
         )
     }
-
-    private fun dayStartMillis(date: Date): Long = Calendar.getInstance().apply {
-        time = date
-        set(Calendar.HOUR_OF_DAY, 0)
-        set(Calendar.MINUTE, 0)
-        set(Calendar.SECOND, 0)
-        set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-
-    private fun dayEndMillis(date: Date): Long = Calendar.getInstance().apply {
-        time = date
-        set(Calendar.HOUR_OF_DAY, 23)
-        set(Calendar.MINUTE, 59)
-        set(Calendar.SECOND, 59)
-        set(Calendar.MILLISECOND, 999)
-    }.timeInMillis
 }
 
 /**
@@ -204,7 +161,7 @@ class CalendarWidgetAction : ActionCallback {
         val widgetKind = parameters[widgetKindKey] ?: "4x4"
         val defaultMode = when (widgetKind) {
             "2x2" -> "day"
-            "4x2" -> "day"
+            "4x2" -> "week"
             else -> "month"
         }
 

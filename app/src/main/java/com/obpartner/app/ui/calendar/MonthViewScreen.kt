@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obpartner.app.calendar.CalendarDisplayFormatter
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.calendar.ColorUtils
 import com.obpartner.app.calendar.LunarHelper
@@ -152,6 +153,7 @@ fun MonthViewScreen(
                                     .weight(1f)
                                     .fillMaxHeight(),
                                 cell = cell,
+                                settings = settings,
                                 isSelected = isSelected,
                                 isDark = isDark,
                                 colorMap = colorMap,
@@ -226,7 +228,7 @@ fun MonthViewScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val accentColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
-                                val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
+                                val formatted = CalendarDisplayFormatter.format(event, settings)
 
                                 Box(
                                     modifier = Modifier
@@ -237,32 +239,28 @@ fun MonthViewScreen(
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = displayTitle,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                    val timeText = if (event.isAllDay) "全天" else
-                                        "${CalendarUtils.formatTime(Date(event.start))} - ${CalendarUtils.formatTime(Date(event.end))}"
-                                    Text(
-                                        text = timeText,
+                                        text = formatted.timeRange,
                                         fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = accentColor
                                     )
-                                    if (settings.showContent) {
-                                        val fieldKeys = settings.displayFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                                        val extraDetails = fieldKeys.mapNotNull { key ->
-                                            val v = event.extraData[key]?.toString()
-                                            if (!v.isNullOrBlank() && v != displayTitle) "$key: $v" else null
-                                        }.joinToString("  •  ")
-                                        if (extraDetails.isNotBlank()) {
-                                            Text(
-                                                text = extraDetails,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                    if (formatted.primaryContent.isNotBlank()) {
+                                        Text(
+                                            text = formatted.primaryContent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (formatted.detailLines.isNotEmpty()) {
+                                        Text(
+                                            text = formatted.detailLines.joinToString("  •  "),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                                 Text(
@@ -284,6 +282,7 @@ fun MonthViewScreen(
 private fun MonthCellItem(
     modifier: Modifier = Modifier,
     cell: CalendarUtils.MonthCell,
+    settings: AppSettings,
     isSelected: Boolean,
     isDark: Boolean,
     colorMap: Map<String, String>,
@@ -367,7 +366,8 @@ private fun MonthCellItem(
                 val pillBg = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
                 val pillText = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
                 val pillBorder = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
-                val displayTitle = if (firstEvent.displayText.isNotBlank()) firstEvent.displayText else firstEvent.title
+                val formatted = CalendarDisplayFormatter.format(firstEvent, settings)
+                val pillLabel = if (firstEvent.isAllDay) formatted.primaryContent else "${formatted.startTime} ${formatted.primaryContent}"
 
                 Box(
                     modifier = Modifier
@@ -378,7 +378,7 @@ private fun MonthCellItem(
                         .padding(horizontal = 2.dp, vertical = 0.5.dp)
                 ) {
                     Text(
-                        text = displayTitle,
+                        text = pillLabel,
                         color = pillText,
                         fontSize = 7.5.sp,
                         maxLines = 1,

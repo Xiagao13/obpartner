@@ -141,15 +141,22 @@ object MarkdownEventScanner {
         val durationHours = (endDate.time - startDate.time).toDouble() / (1000 * 60 * 60)
         val isAllDay = durationHours >= allDayThresholdHours || isCrossDay
 
-        // 4. 计算显示文本 displayText (优先 source.displayProp，再 settings.displayProp，再 title/文件名)
+        // 4. 计算显示文本 displayText (优先 displayProp -> 约定 displayFields 首字段 -> 兜底 title/文件名)
         val effectiveDisplayProp = source?.displayProp?.ifBlank { settings.displayProp } ?: settings.displayProp
+        val effectiveDisplayFields = source?.displayFields?.takeIf { it.isNotEmpty() }
+            ?: settings.displayFields.split(",", "，", ";", "；").map { it.trim() }.filter { it.isNotEmpty() }
         val baseTitle = frontmatter["title"]?.toString()?.takeIf { it.isNotBlank() }
             ?: fileName.removeSuffix(".md").removeSuffix(".markdown")
 
-        val displayText = if (effectiveDisplayProp.isNotBlank()) {
-            frontmatter[effectiveDisplayProp]?.toString()?.takeIf { it.isNotBlank() } ?: baseTitle
-        } else {
-            baseTitle
+        val displayText = when {
+            effectiveDisplayProp.isNotBlank() && !frontmatter[effectiveDisplayProp]?.toString().isNullOrBlank() ->
+                frontmatter[effectiveDisplayProp].toString().trim()
+            else -> {
+                val firstFieldVal = effectiveDisplayFields
+                    .filter { !it.equals("file.name", ignoreCase = true) }
+                    .firstNotNullOfOrNull { key -> frontmatter[key]?.toString()?.trim()?.takeIf { it.isNotBlank() } }
+                firstFieldVal ?: baseTitle
+            }
         }
 
         // 5. 计算色彩分类标识 colorValue
@@ -167,6 +174,9 @@ object MarkdownEventScanner {
         // 6. 保留扩展属性 (含来源元信息，供卡片按目录模板展示与通知过滤)
         val extraData = frontmatter.toMutableMap().apply {
             put("file.name", baseTitle)
+            if (effectiveDisplayProp.isNotBlank()) {
+                put("_display_prop", effectiveDisplayProp)
+            }
             if (source != null) {
                 put("_source_id", source.id)
                 put("_notify", source.notify)

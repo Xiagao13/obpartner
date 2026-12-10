@@ -401,8 +401,8 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // 5. 桌面微件视觉风格（10 套主题带实时配色预览）
-        Text(text = "桌面小部件视觉风格 (10套)", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        // 5. 桌面微件视觉风格（12 套精选美学主题，带微缩实时卡片预览，点选即刻生效）
+        Text(text = "桌面小部件视觉风格 (12套 · 点选即生效)", fontSize = 14.sp, fontWeight = FontWeight.Medium)
         val allThemes = remember { ColorUtils.allWidgetThemes() }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             allThemes.chunked(2).forEach { pair ->
@@ -416,42 +416,62 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 )
-                                .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
+                                .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
                                 .clickable {
                                     widgetTheme = t.id
                                     storageManager.saveWidgetThemeOnly(t.id)
                                     com.obpartner.app.widget.core.WidgetRefreshManager.refreshAllAsync(context)
                                 }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 9.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
+                            // 微缩日历小组件实时质感预览
+                            Column(
                                 modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .size(width = 36.dp, height = 36.dp)
+                                    .clip(RoundedCornerShape((t.outerRadiusDp / 2.2f).dp))
                                     .background(t.widgetBg.copy(alpha = 1f))
-                                    .border(1.dp, t.glassBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
+                                    .border(1.dp, t.glassBorder.copy(alpha = 0.8f), RoundedCornerShape((t.outerRadiusDp / 2.2f).dp))
+                                    .padding(4.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(8.dp)
+                                            .size(width = 12.dp, height = 3.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(t.headerText.copy(alpha = 0.85f))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
                                             .clip(CircleShape)
                                             .background(t.accent)
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(t.highlight)
-                                    )
                                 }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(t.accent.copy(alpha = 0.38f))
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.75f)
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(t.highlight.copy(alpha = 0.42f))
+                                )
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -464,7 +484,7 @@ fun SettingsScreen(
                                 )
                                 Text(
                                     text = t.subtitle,
-                                    fontSize = 10.sp,
+                                    fontSize = 9.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
                                 )
@@ -478,7 +498,7 @@ fun SettingsScreen(
             }
         }
         Text(
-            text = "包含极简全透、手账纸感、苹果纯白、柔光玻璃等 10 套风格；保存后立即同步到所有桌面小组件。",
+            text = "包含液态玻璃、苹果瓷白、手账米纸、瑞士包豪斯、莫兰迪雾蓝、Nothing 极客、Linear 午夜等 12 套风格，点选即刻实时刷新桌面。",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

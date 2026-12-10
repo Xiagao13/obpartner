@@ -48,19 +48,15 @@ fun WidgetGlassShell(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val outerRadius = when {
-        tightPadding -> 14.dp
-        compactPadding -> 14.dp
-        else -> 18.dp
+        tightPadding -> (theme.outerRadiusDp - 2).coerceAtLeast(12).dp
+        compactPadding -> theme.outerRadiusDp.dp
+        else -> (theme.outerRadiusDp + 2).dp
     }
-    val innerRadius = when {
-        tightPadding -> 13.dp
-        compactPadding -> 13.dp
-        else -> 17.dp
-    }
+    val innerRadius = (outerRadius.value - 1f).coerceAtLeast(11f).dp
     val innerPad = when {
-        tightPadding -> 5.dp
-        compactPadding -> 7.dp
-        else -> 9.dp
+        tightPadding -> 6.dp
+        compactPadding -> 8.dp
+        else -> 10.dp
     }
 
     Box(

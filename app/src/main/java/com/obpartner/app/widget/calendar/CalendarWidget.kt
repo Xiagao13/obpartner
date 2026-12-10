@@ -60,29 +60,31 @@ class CalendarWidget : GlanceAppWidget() {
 
                 Spacer(modifier = GlanceModifier.height(if (tier.isShort) 2.dp else 4.dp))
 
-                when (tier) {
-                    WidgetSizeTier.COMPACT -> CalendarWidgetViews.CompactBody(
-                        state = state,
-                        theme = theme,
-                        storageManager = storageManager,
-                        settings = settings,
-                        colorMap = colorMap
-                    )
-                    WidgetSizeTier.WIDE -> CalendarWidgetViews.WideBody(
-                        state = state,
-                        theme = theme,
-                        storageManager = storageManager,
-                        settings = settings,
-                        colorMap = colorMap
-                    )
-                    WidgetSizeTier.TALL, WidgetSizeTier.LARGE -> CalendarWidgetViews.TallOrLargeBody(
-                        state = state,
-                        tier = tier,
-                        theme = theme,
-                        storageManager = storageManager,
-                        settings = settings,
-                        colorMap = colorMap
-                    )
+                with(CalendarWidgetViews) {
+                    when (tier) {
+                        WidgetSizeTier.COMPACT -> CompactBody(
+                            state = state,
+                            theme = theme,
+                            storageManager = storageManager,
+                            settings = settings,
+                            colorMap = colorMap
+                        )
+                        WidgetSizeTier.WIDE -> WideBody(
+                            state = state,
+                            theme = theme,
+                            storageManager = storageManager,
+                            settings = settings,
+                            colorMap = colorMap
+                        )
+                        WidgetSizeTier.TALL, WidgetSizeTier.LARGE -> TallOrLargeBody(
+                            state = state,
+                            tier = tier,
+                            theme = theme,
+                            storageManager = storageManager,
+                            settings = settings,
+                            colorMap = colorMap
+                        )
+                    }
                 }
             }
         }

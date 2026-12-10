@@ -485,7 +485,7 @@ object CalendarWidgetViews {
      * 3×2 / 4×2 横版宽屏主体：左侧日期/迷你月历看板 + 右侧日程流
      */
     @Composable
-    fun WideBody(
+    fun ColumnScope.WideBody(
         state: CalendarWidgetUiState,
         theme: WidgetThemeConfig,
         storageManager: StorageManager,
@@ -571,7 +571,7 @@ object CalendarWidgetViews {
      * 2×2 方形紧凑主体：空间极致克制，绝不溢出挤压
      */
     @Composable
-    fun CompactBody(
+    fun ColumnScope.CompactBody(
         state: CalendarWidgetUiState,
         theme: WidgetThemeConfig,
         storageManager: StorageManager,
@@ -640,7 +640,7 @@ object CalendarWidgetViews {
      * 2×3 / 4×3 竖版与大屏完整主体
      */
     @Composable
-    fun TallOrLargeBody(
+    fun ColumnScope.TallOrLargeBody(
         state: CalendarWidgetUiState,
         tier: WidgetSizeTier,
         theme: WidgetThemeConfig,

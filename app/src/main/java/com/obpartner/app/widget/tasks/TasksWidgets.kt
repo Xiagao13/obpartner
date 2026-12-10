@@ -10,7 +10,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
-import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
@@ -21,8 +20,6 @@ import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
-import androidx.glance.appwidget.lazy.LazyColumn
-import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
@@ -41,7 +38,7 @@ import com.obpartner.app.calendar.WidgetThemeConfig
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.TaskItem
 import com.obpartner.app.widget.core.WidgetGlassShell
-import com.obpartner.app.widget.core.WidgetSizeTier
+import com.obpartner.app.widget.core.WidgetRefreshManager
 import java.util.Date
 
 object TasksWidgetKeys {
@@ -49,12 +46,10 @@ object TasksWidgetKeys {
 }
 
 /**
- * OBpartner 统一自适应桌面待办微件
- * - 严禁在微件内同步扫盘，只读高速磁盘/内存快照
- * - 勾选完成后写入 Glance DataStore 时间戳并定向刷新当前微件，保证 100% 即时重组
+ * 1. 待办 2×2 · 速览（固定 2×2 布局：原生 Column 展示前 3 条紧急待办，一键勾选）
  */
-class TasksWidget : GlanceAppWidget() {
-    override val sizeMode: SizeMode = WidgetSizeTier.RESPONSIVE_MODE
+class TasksWidget2x2 : GlanceAppWidget() {
+    override val sizeMode: SizeMode = SizeMode.Single
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -63,118 +58,142 @@ class TasksWidget : GlanceAppWidget() {
         val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
-            // 订阅 DataStore 变更，确保勾选完成时 45s 保活会话内立刻重读最新缓存
             @Suppress("UNUSED_VARIABLE")
             val versionTs = currentState<Preferences>()[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
             val tasks = storageManager.getCachedTasksFast()
-            val tier = WidgetSizeTier.from(LocalSize.current)
-
-            val overdueTasks = tasks.filter { it.isOverdue && !it.isCompleted }
-            val doingTasks = tasks.filter { !it.isOverdue && !it.isCompleted }
+            val pending = tasks.filter { !it.isCompleted }.sortedWith(
+                compareByDescending<TaskItem> { it.isOverdue }.thenBy { it.explicitEnd ?: Long.MAX_VALUE }
+            )
             val completedCount = tasks.count { it.isCompleted }
+            val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
 
-            val openAppIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
-
-            WidgetGlassShell(theme = theme, compact = tier == WidgetSizeTier.COMPACT) {
-                // 顶部栏
+            WidgetGlassShell(theme = theme, compactPadding = true) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (tier == WidgetSizeTier.COMPACT) "待办" else "今日待办",
-                        style = TextStyle(
-                            color = ColorProvider(theme.headerText),
-                            fontSize = if (tier == WidgetSizeTier.COMPACT) 12.sp else 13.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        text = "待办",
+                        style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 12.sp, fontWeight = FontWeight.Bold),
                         maxLines = 1
                     )
                     Text(
                         text = " $completedCount/${tasks.size}",
-                        style = TextStyle(
-                            color = ColorProvider(theme.highlight),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         modifier = GlanceModifier.defaultWeight()
                     )
                     Text(
-                        text = if (tier == WidgetSizeTier.COMPACT) "↗" else "App ↗",
-                        style = TextStyle(
-                            color = ColorProvider(theme.accent),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
+                        text = "↗",
+                        style = TextStyle(color = ColorProvider(theme.accent), fontSize = 11.sp, fontWeight = FontWeight.Bold),
                         modifier = GlanceModifier.clickable(actionStartActivity(openAppIntent))
                     )
                 }
 
                 Spacer(modifier = GlanceModifier.height(4.dp))
 
-                if (overdueTasks.isEmpty() && doingTasks.isEmpty()) {
+                if (pending.isEmpty()) {
                     Box(
-                        modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                        modifier = GlanceModifier.fillMaxWidth().padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (tasks.isNotEmpty()) "待办已全部搞定 🎉" else "请先在 App 刷新同步",
+                            text = if (tasks.isNotEmpty()) "全部搞定 🎉" else "暂无待办",
                             style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 10.5.sp),
                             maxLines = 1
                         )
                     }
-                } else if (tier == WidgetSizeTier.COMPACT) {
-                    val urgent = (overdueTasks + doingTasks).take(4)
-                    LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-                        items(urgent) { task ->
-                            TaskItemRow(
+                } else {
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        for (task in pending.take(3)) {
+                            TaskCardRow(
                                 task = task,
-                                isOverdue = task.isOverdue,
+                                widgetKind = "2x2",
                                 theme = theme,
                                 storageManager = storageManager,
                                 compact = true
                             )
                         }
                     }
-                } else {
-                    LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-                        if (overdueTasks.isNotEmpty()) {
-                            item {
-                                Text(
-                                    text = "⚠️ 超期 (${overdueTasks.size})",
-                                    style = TextStyle(
-                                        color = ColorProvider(Color(0xFFFF5252)),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    maxLines = 1,
-                                    modifier = GlanceModifier.padding(vertical = 1.dp)
-                                )
-                            }
-                            items(overdueTasks) { task ->
-                                TaskItemRow(task, isOverdue = true, theme = theme, storageManager = storageManager, compact = false)
-                            }
-                        }
+                }
+            }
+        }
+    }
+}
 
-                        if (doingTasks.isNotEmpty()) {
-                            item {
-                                Text(
-                                    text = "📌 进行中 (${doingTasks.size})",
-                                    style = TextStyle(
-                                        color = ColorProvider(theme.highlight),
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    maxLines = 1,
-                                    modifier = GlanceModifier.padding(top = 2.dp, bottom = 1.dp)
-                                )
-                            }
-                            items(doingTasks) { task ->
-                                TaskItemRow(task, isOverdue = false, theme = theme, storageManager = storageManager, compact = false)
-                            }
+/**
+ * 2. 待办 4×2 · 清单（固定 4×2 布局：原生 Column 展示前 4 条待办，超期标红置顶，一键勾选）
+ */
+class TasksWidget4x2 : GlanceAppWidget() {
+    override val sizeMode: SizeMode = SizeMode.Single
+    override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val storageManager = StorageManager(context)
+        val settings = storageManager.getSettings()
+        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
+
+        provideContent {
+            @Suppress("UNUSED_VARIABLE")
+            val versionTs = currentState<Preferences>()[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
+            val tasks = storageManager.getCachedTasksFast()
+            val pending = tasks.filter { !it.isCompleted }.sortedWith(
+                compareByDescending<TaskItem> { it.isOverdue }.thenBy { it.explicitEnd ?: Long.MAX_VALUE }
+            )
+            val overdueCount = pending.count { it.isOverdue }
+            val completedCount = tasks.count { it.isCompleted }
+            val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+
+            WidgetGlassShell(theme = theme, compactPadding = false) {
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "今日待办",
+                        style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = if (overdueCount > 0) " $completedCount/${tasks.size} · 超期$overdueCount" else " $completedCount/${tasks.size}",
+                        style = TextStyle(
+                            color = ColorProvider(if (overdueCount > 0) Color(0xFFFF8A80) else theme.highlight),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        modifier = GlanceModifier.defaultWeight()
+                    )
+                    Text(
+                        text = "App ↗",
+                        style = TextStyle(color = ColorProvider(theme.accent), fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
+                        modifier = GlanceModifier.clickable(actionStartActivity(openAppIntent))
+                    )
+                }
+
+                Spacer(modifier = GlanceModifier.height(4.dp))
+
+                if (pending.isEmpty()) {
+                    Box(
+                        modifier = GlanceModifier.fillMaxWidth().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (tasks.isNotEmpty()) "待办已全部搞定 🎉" else "请先在 App 刷新同步",
+                            style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 11.sp),
+                            maxLines = 1
+                        )
+                    }
+                } else {
+                    Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        for (task in pending.take(4)) {
+                            TaskCardRow(
+                                task = task,
+                                widgetKind = "4x2",
+                                theme = theme,
+                                storageManager = storageManager,
+                                compact = false
+                            )
                         }
                     }
                 }
@@ -184,9 +203,9 @@ class TasksWidget : GlanceAppWidget() {
 }
 
 @Composable
-private fun TaskItemRow(
+private fun TaskCardRow(
     task: TaskItem,
-    isOverdue: Boolean,
+    widgetKind: String,
     theme: WidgetThemeConfig,
     storageManager: StorageManager,
     compact: Boolean
@@ -199,7 +218,7 @@ private fun TaskItemRow(
             .padding(vertical = 1.5.dp)
             .background(theme.cardBg)
             .cornerRadius(6.dp)
-            .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 4.5.dp),
+            .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -209,7 +228,10 @@ private fun TaskItemRow(
                 .cornerRadius(4.dp)
                 .clickable(
                     actionRunCallback<ToggleTaskAction>(
-                        actionParametersOf(ToggleTaskAction.taskPathKey to task.path)
+                        actionParametersOf(
+                            ToggleTaskAction.taskPathKey to task.path,
+                            ToggleTaskAction.widgetKindKey to widgetKind
+                        )
                     )
                 ),
             contentAlignment = Alignment.Center
@@ -229,9 +251,9 @@ private fun TaskItemRow(
                 .clickable(actionStartActivity(openObsidianIntent))
         ) {
             Text(
-                text = task.name,
+                text = if (task.isOverdue) "[超期] ${task.name}" else task.name,
                 style = TextStyle(
-                    color = ColorProvider(if (isOverdue) Color(0xFFFF8A80) else theme.headerText),
+                    color = ColorProvider(if (task.isOverdue) Color(0xFFFF8A80) else theme.headerText),
                     fontSize = if (compact) 10.5.sp else 11.5.sp,
                     fontWeight = FontWeight.Medium
                 ),
@@ -241,7 +263,7 @@ private fun TaskItemRow(
                 Text(
                     text = "截止: ${CalendarUtils.formatDate(Date(endTime))}",
                     style = TextStyle(
-                        color = ColorProvider(if (isOverdue) Color(0xFFFF5252) else theme.subText),
+                        color = ColorProvider(if (task.isOverdue) Color(0xFFFF5252) else theme.subText),
                         fontSize = 8.5.sp
                     ),
                     maxLines = 1
@@ -263,6 +285,7 @@ private fun TaskItemRow(
 class ToggleTaskAction : ActionCallback {
     companion object {
         val taskPathKey = ActionParameters.Key<String>("task_path")
+        val widgetKindKey = ActionParameters.Key<String>("task_widget_kind")
     }
 
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
@@ -275,10 +298,14 @@ class ToggleTaskAction : ActionCallback {
                 this[TasksWidgetKeys.LAST_UPDATED_TS] = System.currentTimeMillis()
             }
         }
-        TasksWidget().update(context, glanceId)
+        WidgetRefreshManager.refreshTasks(context)
     }
 }
 
-class TasksWidgetReceiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = TasksWidget()
+class TasksWidget2x2Receiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = TasksWidget2x2()
+}
+
+class TasksWidget4x2Receiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = TasksWidget4x2()
 }

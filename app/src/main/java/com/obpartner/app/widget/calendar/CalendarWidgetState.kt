@@ -207,6 +207,7 @@ class CalendarWidgetAction : ActionCallback {
         val widgetKind = parameters[widgetKindKey] ?: "4x4"
         val stepDays = parameters[stepDaysKey] ?: 3
         val defaultMode = when (widgetKind) {
+            "1x2" -> "day"
             "2x2" -> "multi"
             "4x2" -> "week"
             else -> "month"
@@ -293,9 +294,9 @@ class CalendarWidgetAction : ActionCallback {
 
         try {
             when (widgetKind) {
+                "1x2" -> CalendarWidget1x2().update(context, glanceId)
                 "2x2" -> CalendarWidget2x2().update(context, glanceId)
                 "4x2" -> CalendarWidget4x2().update(context, glanceId)
-                "4x1" -> CalendarWidget4x1().update(context, glanceId)
                 else -> CalendarWidget4x4().update(context, glanceId)
             }
         } catch (_: Exception) {}

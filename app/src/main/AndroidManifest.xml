@@ -87,18 +87,18 @@
                 android:resource="@xml/widget_calendar_4x4_info" />
         </receiver>
 
-        <!-- 4. 日历 4×1 · 下一条日程 -->
+        <!-- 4. 日历 1×2 · 竖向今日卡 -->
         <receiver
-            android:name=".widget.calendar.CalendarWidget4x1Receiver"
+            android:name=".widget.calendar.CalendarWidget1x2Receiver"
             android:enabled="true"
             android:exported="true"
-            android:label="@string/widget_calendar_4x1_title">
+            android:label="@string/widget_calendar_1x2_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/widget_calendar_4x1_info" />
+                android:resource="@xml/widget_calendar_1x2_info" />
         </receiver>
 
         <!-- 5. 待办 2×2 · 速览 -->

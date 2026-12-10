@@ -2,6 +2,7 @@ package com.obpartner.app.widget.calendar
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
@@ -32,6 +33,7 @@ import com.obpartner.app.calendar.ColorUtils
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.widget.core.WidgetGlassShell
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 
 /**
@@ -591,10 +593,12 @@ class CalendarWidget4x4 : GlanceAppWidget() {
 }
 
 /**
- * 4. 日历 4×1 · 今日日程条（单行胶囊：今天日期 + 当前/下一条日程时间与约定内容）
+ * 4. 日历 1×2 · 竖向今日卡（瑞士撕页日历头 + 垂直日程雷达 + 底部全宽今/明日一键切换）
+ * - 手机 1×2：大号日期 + 农历/休班 + 1~2条即将开始的日程 + 底部全宽「明日 ›」大热区切换
+ * - 平板/增高 1×2：自动扩为最多 3 条日程并展示完整起止时间
  */
-class CalendarWidget4x1 : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SizeMode.Single
+class CalendarWidget1x2 : GlanceAppWidget() {
+    override val sizeMode: SizeMode = SizeMode.Exact
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -609,90 +613,222 @@ class CalendarWidget4x1 : GlanceAppWidget() {
             val theme = ColorUtils.getWidgetTheme(themeId)
             val events = storageManager.getCachedVaultFast()
             val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
+
+            val size = LocalSize.current
+            val isTall = size.height >= 185.dp
+            val isWide = size.width >= 90.dp
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "day")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+
+            val isToday = state.dayOffset == 0
             val nowMs = state.today.time
-            val focusEvent = state.todayEvents.firstOrNull { it.end >= nowMs } ?: state.todayEvents.firstOrNull()
+            val tomorrowDate = Calendar.getInstance().apply {
+                time = state.today
+                add(Calendar.DAY_OF_YEAR, 1)
+            }.time
+            val tomorrowEvents = state.eventsOn(tomorrowDate)
 
-            WidgetGlassShell(theme = theme, compactPadding = true) {
-                Row(
-                    modifier = GlanceModifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
+            val upcomingToday = if (isToday) state.dayEvents.filter { it.end >= nowMs } else state.dayEvents
+            val allDoneToday = isToday && state.dayEvents.isNotEmpty() && upcomingToday.isEmpty()
+            val displaySource = if (allDoneToday) state.dayEvents.takeLast(1) else upcomingToday
+            val maxItems = if (isTall) 3 else 2
+            val displayEvents = displaySource.take(maxItems)
+            val remainingCount = (displaySource.size - displayEvents.size).coerceAtLeast(0)
+
+            val topLabel = when {
+                isToday -> SimpleDateFormat(if (isWide) "M月 E" else "E", Locale.CHINESE).format(state.targetDay)
+                state.dayOffset == 1 -> "明日"
+                else -> SimpleDateFormat("M/d E", Locale.CHINESE).format(state.targetDay)
+            }
+            val dayNumText = SimpleDateFormat("d", Locale.getDefault()).format(state.targetDay)
+            val holidayStatus = state.targetDayLunar.holidayStatus
+
+            WidgetGlassShell(theme = theme, compactPadding = isTall, tightPadding = !isTall) {
+                // 1. 顶部：极简撕页日历头（点按打开 App）
+                Column(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity(openAppIntent)),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Column(
-                        modifier = GlanceModifier
-                            .width(64.dp)
-                            .clickable(actionStartActivity(openAppIntent))
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = SimpleDateFormat("M/d E", Locale.CHINESE).format(state.today),
-                            style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                            text = topLabel,
+                            style = TextStyle(
+                                color = ColorProvider(if (isToday) theme.accent else theme.highlight),
+                                fontSize = if (isWide) 9.5.sp else 8.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
                             maxLines = 1
                         )
-                        Text(
-                            text = state.todayLunar.text,
-                            style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
-                            maxLines = 1
-                        )
-                    }
-
-                    Box(
-                        modifier = GlanceModifier.width(1.dp).height(26.dp).background(theme.dividerColor)
-                    ) {}
-                    Spacer(modifier = GlanceModifier.width(8.dp))
-
-                    if (focusEvent == null) {
-                        Text(
-                            text = "今日无日程",
-                            style = TextStyle(color = ColorProvider(theme.subText), fontSize = 11.sp),
-                            maxLines = 1,
-                            modifier = GlanceModifier
-                                .defaultWeight()
-                                .clickable(actionStartActivity(openAppIntent))
-                        )
-                    } else {
-                        val openEvIntent = storageManager.createOpenObsidianIntent(focusEvent.path, focusEvent.vaultRelativePath)
-                        val formatted = CalendarDisplayFormatter.format(focusEvent, settings)
-                        val accentColor = ColorUtils.stringToColor(focusEvent.colorValue, isDark = theme.isDark, mode = "border", colorMap = colorMap)
-
-                        Box(
-                            modifier = GlanceModifier
-                                .width(3.5.dp)
-                                .height(26.dp)
-                                .background(accentColor)
-                                .cornerRadius(2.dp)
-                        ) {}
-                        Spacer(modifier = GlanceModifier.width(6.dp))
-
-                        Column(
-                            modifier = GlanceModifier
-                                .defaultWeight()
-                                .clickable(actionStartActivity(openEvIntent))
-                        ) {
+                        if (holidayStatus == "holiday" || holidayStatus == "work") {
+                            Spacer(modifier = GlanceModifier.width(3.dp))
                             Text(
-                                text = formatted.timeRange,
-                                style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = formatted.compactInline.ifBlank { formatted.timeRange },
-                                style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                text = if (holidayStatus == "holiday") "休" else "班",
+                                style = TextStyle(
+                                    color = ColorProvider(if (holidayStatus == "holiday") Color(0xFF10B981) else Color(0xFFEF4444)),
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
                                 maxLines = 1
                             )
                         }
+                    }
+                    Text(
+                        text = dayNumText,
+                        style = TextStyle(
+                            color = ColorProvider(theme.dateNumText),
+                            fontSize = if (isWide) 26.sp else 23.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = state.targetDayLunar.text,
+                        style = TextStyle(
+                            color = ColorProvider(theme.subText),
+                            fontSize = if (isWide) 8.5.sp else 7.5.sp
+                        ),
+                        maxLines = 1
+                    )
+                }
 
-                        if (state.todayEvents.size > 1) {
+                Spacer(modifier = GlanceModifier.height(4.dp))
+                Box(modifier = GlanceModifier.fillMaxWidth().height(0.5.dp).background(theme.dividerColor)) {}
+                Spacer(modifier = GlanceModifier.height(4.dp))
+
+                // 2. 中部：垂直聚焦日程流（撑满剩余高度，不留空）
+                Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
+                    if (displayEvents.isEmpty()) {
+                        Column(
+                            modifier = GlanceModifier
+                                .fillMaxSize()
+                                .clickable(actionStartActivity(openAppIntent)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                             Text(
-                                text = "+${state.todayEvents.size - 1}",
-                                style = TextStyle(color = ColorProvider(theme.accent), fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                modifier = GlanceModifier.padding(start = 4.dp)
+                                text = if (isToday) "今日清闲" else "无日程",
+                                style = TextStyle(color = ColorProvider(theme.subText), fontSize = 9.sp),
+                                maxLines = 1
+                            )
+                            if (isToday && tomorrowEvents.isNotEmpty()) {
+                                Spacer(modifier = GlanceModifier.height(2.dp))
+                                Text(
+                                    text = "明 ${tomorrowEvents.size} 项",
+                                    style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        for (ev in displayEvents) {
+                            val isPast = isToday && ev.end < nowMs && !ev.isAllDay
+                            val formatted = CalendarDisplayFormatter.format(ev, settings)
+                            val rawAccent = ColorUtils.stringToColor(ev.colorValue, isDark = theme.isDark, mode = "border", colorMap = colorMap)
+                            val accentColor = if (isPast) rawAccent.copy(alpha = 0.40f) else rawAccent
+                            val timeColor = if (isPast) theme.subText.copy(alpha = 0.55f) else theme.highlight
+                            val titleColor = if (isPast) theme.subText.copy(alpha = 0.65f) else theme.headerText
+                            val openEvIntent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
+
+                            Row(
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                                    .clickable(actionStartActivity(openEvIntent)),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Box(
+                                    modifier = GlanceModifier
+                                        .width(2.5.dp)
+                                        .height(if (displayEvents.size == 1 && !isTall) 26.dp else 20.dp)
+                                        .background(accentColor)
+                                        .cornerRadius(1.5.dp)
+                                ) {}
+                                Spacer(modifier = GlanceModifier.width(4.dp))
+                                Column(modifier = GlanceModifier.defaultWeight()) {
+                                    Text(
+                                        text = if (isWide) formatted.timeRange else formatted.startTime,
+                                        style = TextStyle(
+                                            color = ColorProvider(timeColor),
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
+                                    if (formatted.compactInline.isNotBlank()) {
+                                        Text(
+                                            text = formatted.compactInline,
+                                            style = TextStyle(
+                                                color = ColorProvider(titleColor),
+                                                fontSize = if (isWide) 9.5.sp else 8.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            maxLines = if (displayEvents.size == 1) 2 else 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (allDoneToday) {
+                            Text(
+                                text = "今日已清",
+                                style = TextStyle(color = ColorProvider(theme.subText.copy(alpha = 0.75f)), fontSize = 7.5.sp),
+                                maxLines = 1,
+                                modifier = GlanceModifier.padding(top = 2.dp)
+                            )
+                        } else if (remainingCount > 0) {
+                            Text(
+                                text = "+$remainingCount 项",
+                                style = TextStyle(color = ColorProvider(theme.accent), fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                modifier = GlanceModifier.padding(top = 1.dp)
                             )
                         }
                     }
                 }
+
+                Spacer(modifier = GlanceModifier.height(3.dp))
+
+                // 3. 底部：全宽大热区「明日 › / ‹ 回今日」切换胶囊
+                Box(
+                    modifier = GlanceModifier
+                        .fillMaxWidth()
+                        .height(if (isTall) 24.dp else 22.dp)
+                        .background(theme.pillBg)
+                        .cornerRadius(6.dp)
+                        .clickable(
+                            actionRunCallback<CalendarWidgetAction>(
+                                actionParametersOf(
+                                    CalendarWidgetAction.actionKey to if (isToday) "nav_next" else "reset_today",
+                                    CalendarWidgetAction.widgetKindKey to "1x2",
+                                    CalendarWidgetAction.stepDaysKey to 1
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isToday) {
+                            if (tomorrowEvents.isNotEmpty()) "明日(${tomorrowEvents.size}) ›" else "明日 ›"
+                        } else {
+                            "‹ 回今日"
+                        },
+                        style = TextStyle(
+                            color = ColorProvider(if (isToday) theme.subText else theme.accent),
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1
+                    )
+                }
             }
         }
     }
+}
+
+class CalendarWidget1x2Receiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = CalendarWidget1x2()
 }
 
 class CalendarWidget2x2Receiver : GlanceAppWidgetReceiver() {
@@ -705,8 +841,4 @@ class CalendarWidget4x2Receiver : GlanceAppWidgetReceiver() {
 
 class CalendarWidget4x4Receiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = CalendarWidget4x4()
-}
-
-class CalendarWidget4x1Receiver : GlanceAppWidgetReceiver() {
-    override val glanceAppWidget: GlanceAppWidget = CalendarWidget4x1()
 }

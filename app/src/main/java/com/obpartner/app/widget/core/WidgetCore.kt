@@ -19,8 +19,8 @@ import androidx.glance.layout.padding
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import com.obpartner.app.calendar.WidgetThemeConfig
 import com.obpartner.app.data.StorageManager
+import com.obpartner.app.widget.calendar.CalendarWidget1x2
 import com.obpartner.app.widget.calendar.CalendarWidget2x2
-import com.obpartner.app.widget.calendar.CalendarWidget4x1
 import com.obpartner.app.widget.calendar.CalendarWidget4x2
 import com.obpartner.app.widget.calendar.CalendarWidget4x4
 import com.obpartner.app.widget.tasks.TasksWidget2x2
@@ -109,8 +109,8 @@ object WidgetRefreshManager {
     suspend fun refreshCalendar(context: Context) {
         val themeId = StorageManager(context).getRawLocalSettings().widgetTheme
         val tick = System.currentTimeMillis()
+        forceUpdateWidgets(context, CalendarWidget1x2(), themeId, tick)
         forceUpdateWidgets(context, CalendarWidget2x2(), themeId, tick)
-        forceUpdateWidgets(context, CalendarWidget4x1(), themeId, tick)
         forceUpdateWidgets(context, CalendarWidget4x2(), themeId, tick)
         forceUpdateWidgets(context, CalendarWidget4x4(), themeId, tick)
     }

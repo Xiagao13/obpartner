@@ -6,8 +6,8 @@
     <string name="widget_calendar_4x2_desc">7列周时间轴（手机5小时窗口/平板完整时段），支持切换日/周/月视图</string>
     <string name="widget_calendar_4x4_title">日历 4×4 · 完整日/周/月</string>
     <string name="widget_calendar_4x4_desc">完整月历（格内带时间日程与休班标记）、7列周时间轴与单日日程流</string>
-    <string name="widget_calendar_4x1_title">日历 4×1 · 下一条日程</string>
-    <string name="widget_calendar_4x1_desc">4×1 单行精简提示条，一眼看到下一条日程的时间与约定内容</string>
+    <string name="widget_calendar_1x2_title">日历 1×2 · 今日竖卡</string>
+    <string name="widget_calendar_1x2_desc">1×2 极简撕页竖卡，大号日期与农历搭配即将开始的日程，底部一键切换明日</string>
     <string name="widget_tasks_2x2_title">待办 2×2 · 速览</string>
     <string name="widget_tasks_2x2_desc">2×2 精简待办看板，一键勾选完成并回写 Obsidian</string>
     <string name="widget_tasks_4x2_title">待办 4×2 · 清单</string>

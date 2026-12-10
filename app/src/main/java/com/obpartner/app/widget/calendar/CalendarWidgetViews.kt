@@ -28,12 +28,11 @@ import com.obpartner.app.model.AppSettings
 import com.obpartner.app.model.CalendarEvent
 import com.obpartner.app.widget.core.WidgetSizeTier
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 /**
- * 日历微件响应式 UI 视图层（无业务逻辑，纯状态渲染）
+ * 日历微件响应式 UI 视图层（全尺寸展示具体日程标题与精确起止时间）
  */
 object CalendarWidgetViews {
 
@@ -307,7 +306,7 @@ object CalendarWidgetViews {
         val cells = state.monthCells
         val totalRows = if (cells.size >= 42 && cells.subList(35, 42).none { it.isCurrentMonth }) 5 else 6
         val rowVPad = if (compact) 0.5.dp else 1.dp
-        val cellVPad = if (compact) 1.dp else 2.5.dp
+        val cellVPad = if (compact) 1.dp else 2.dp
         val headerFontSize = if (compact) 7.5.sp else 8.sp
         val dayFontSize = if (compact) 8.5.sp else 9.5.sp
 
@@ -388,6 +387,9 @@ object CalendarWidgetViews {
         }
     }
 
+    /**
+     * 单条日程卡片：始终清晰展示具体日程标题 + 精确起止时间 (HH:mm-HH:mm)
+     */
     @Composable
     fun EventRow(
         event: CalendarEvent,
@@ -395,19 +397,18 @@ object CalendarWidgetViews {
         storageManager: StorageManager,
         settings: AppSettings,
         colorMap: Map<String, String>,
-        showExtraFields: Boolean,
-        compact: Boolean
+        showDate: Boolean = false,
+        showExtraFields: Boolean = false,
+        compact: Boolean = false
     ) {
         val openIntent = storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath)
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-        val eventCal = Calendar.getInstance().apply { time = Date(event.start) }
-        val isDiffYear = eventCal.get(Calendar.YEAR) != currentYear
-        val datePattern = if (isDiffYear) "yyyy-MM-dd HH:mm" else "MM-dd HH:mm"
-        val startText = SimpleDateFormat(datePattern, Locale.getDefault()).format(Date(event.start))
+        val datePrefix = SimpleDateFormat("M/d", Locale.getDefault()).format(Date(event.start))
+        val timeRange = "${CalendarUtils.formatTime(Date(event.start))}-${CalendarUtils.formatTime(Date(event.end))}"
         val timeText = when {
-            event.isAllDay -> "全天 ($startText)"
-            compact -> startText
-            else -> "$startText - ${CalendarUtils.formatTime(Date(event.end))}"
+            event.isAllDay && showDate -> "$datePrefix 全天"
+            event.isAllDay -> "全天"
+            showDate -> "$datePrefix $timeRange"
+            else -> timeRange
         }
 
         val accentColor = ColorUtils.stringToColor(
@@ -424,14 +425,14 @@ object CalendarWidgetViews {
                 .padding(vertical = 1.5.dp)
                 .background(theme.cardBg)
                 .cornerRadius(6.dp)
-                .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 5.dp)
+                .padding(horizontal = 6.dp, vertical = if (compact) 3.dp else 4.5.dp)
                 .clickable(actionStartActivity(openIntent)),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = GlanceModifier
                     .width(3.5.dp)
-                    .height(if (showExtraFields) 32.dp else if (compact) 18.dp else 22.dp)
+                    .height(if (showExtraFields) 32.dp else if (compact) 20.dp else 24.dp)
                     .background(accentColor)
                     .cornerRadius(2.dp)
             ) {}
@@ -450,7 +451,7 @@ object CalendarWidgetViews {
                 )
                 Text(
                     text = timeText,
-                    style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
+                    style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Medium),
                     maxLines = 1
                 )
                 if (showExtraFields) {
@@ -467,7 +468,7 @@ object CalendarWidgetViews {
                     if (extraText.isNotBlank()) {
                         Text(
                             text = extraText,
-                            style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp),
+                            style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
                             maxLines = 1
                         )
                     }
@@ -482,7 +483,7 @@ object CalendarWidgetViews {
     }
 
     /**
-     * 3×2 / 4×2 横版宽屏主体：左侧日期/迷你月历看板 + 右侧日程流
+     * 3×2 / 4×2 横版宽屏主体：左侧日期/迷你月历看板 + 右侧具体日程与精确时间流
      */
     @Composable
     fun ColumnScope.WideBody(
@@ -506,7 +507,7 @@ object CalendarWidgetViews {
                 val panelCountText = if (state.viewMode == "day") "当日 ${state.dayEvents.size} 项" else "本周 ${state.weekEvents.size} 项"
 
                 Column(
-                    modifier = GlanceModifier.width(82.dp).fillMaxHeight(),
+                    modifier = GlanceModifier.width(80.dp).fillMaxHeight(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -541,13 +542,32 @@ object CalendarWidgetViews {
             ) {}
             Spacer(modifier = GlanceModifier.width(6.dp))
 
-            val list = when (state.viewMode) {
-                "day" -> state.dayEvents
-                "month" -> if (state.selectedDate != null) state.selectedDayEvents else state.monthEvents
-                else -> state.weekEvents
+            val (list, showDateInRow, labelHint) = when (state.viewMode) {
+                "day" -> {
+                    if (state.dayEvents.isNotEmpty()) Triple(state.dayEvents, false, "")
+                    else if (state.dayOffset == 0 && state.upcomingEvents.isNotEmpty()) Triple(state.upcomingEvents, true, "今日无日程 · 近期安排")
+                    else Triple(emptyList(), false, "")
+                }
+                "month" -> {
+                    if (state.selectedDate != null) {
+                        val dStr = SimpleDateFormat("M月d日", Locale.CHINESE).format(state.selectedDate)
+                        Triple(state.selectedDayEvents, false, "$dStr 日程 (${state.selectedDayEvents.size})")
+                    } else {
+                        Triple(state.monthEvents, true, "")
+                    }
+                }
+                else -> Triple(state.weekEvents, true, "")
             }
 
             Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                if (labelHint.isNotBlank()) {
+                    Text(
+                        text = labelHint,
+                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(bottom = 1.dp)
+                    )
+                }
                 if (list.isEmpty()) {
                     Box(modifier = GlanceModifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -559,7 +579,7 @@ object CalendarWidgetViews {
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxSize()) {
                         items(list) { ev ->
-                            EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = false, compact = true)
+                            EventRow(ev, theme, storageManager, settings, colorMap, showDate = showDateInRow, showExtraFields = false, compact = true)
                         }
                     }
                 }
@@ -568,7 +588,7 @@ object CalendarWidgetViews {
     }
 
     /**
-     * 2×2 方形紧凑主体：空间极致克制，绝不溢出挤压
+     * 2×2 方形紧凑主体：始终展示具体日程标题与精确起止时间
      */
     @Composable
     fun ColumnScope.CompactBody(
@@ -580,44 +600,72 @@ object CalendarWidgetViews {
     ) {
         if (state.viewMode == "month") {
             MonthGrid(state = state, weekStartsOn = settings.weekStartsOn, theme = theme, compact = true)
-            if (state.selectedDate != null) {
-                Spacer(modifier = GlanceModifier.height(2.dp))
-                val dateLabel = SimpleDateFormat("M/d", Locale.getDefault()).format(state.selectedDate)
-                val first = state.selectedDayEvents.firstOrNull()
-                val summary = if (first == null) {
-                    "$dateLabel 无日程"
+            Spacer(modifier = GlanceModifier.height(2.dp))
+
+            val focusEvents = when {
+                state.selectedDate != null -> state.selectedDayEvents
+                state.dayEvents.isNotEmpty() -> state.dayEvents
+                else -> state.monthEvents
+            }
+            val first = focusEvents.firstOrNull()
+            val summaryText = if (first == null) {
+                if (state.selectedDate != null) {
+                    "${SimpleDateFormat("M/d", Locale.getDefault()).format(state.selectedDate)} 无日程"
                 } else {
-                    val t = first.displayText.ifBlank { first.title }
-                    if (state.selectedDayEvents.size > 1) "$dateLabel $t (+${state.selectedDayEvents.size - 1})" else "$dateLabel $t"
+                    "当月暂无日程"
                 }
-                Box(
-                    modifier = GlanceModifier
-                        .fillMaxWidth()
-                        .background(theme.cardBg)
-                        .cornerRadius(4.dp)
-                        .padding(horizontal = 4.dp, vertical = 1.5.dp)
-                        .clickable(
-                            if (first != null) {
-                                actionStartActivity(storageManager.createOpenObsidianIntent(first.path, first.vaultRelativePath))
-                            } else {
-                                actionRunCallback<CalendarWidgetAction>(
-                                    actionParametersOf(
-                                        CalendarWidgetAction.actionKey to "select_day",
-                                        CalendarWidgetAction.dateTsKey to 0L
-                                    )
+            } else {
+                val t = first.displayText.ifBlank { first.title }
+                val timePart = if (first.isAllDay) "全天" else CalendarUtils.formatTime(Date(first.start))
+                val datePrefix = if (state.selectedDate != null) "" else "${SimpleDateFormat("M/d", Locale.getDefault()).format(Date(first.start))} "
+                val extraCount = if (focusEvents.size > 1) " (+${focusEvents.size - 1})" else ""
+                "$datePrefix$timePart $t$extraCount"
+            }
+
+            Box(
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(theme.cardBg)
+                    .cornerRadius(4.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .clickable(
+                        if (first != null) {
+                            actionStartActivity(storageManager.createOpenObsidianIntent(first.path, first.vaultRelativePath))
+                        } else {
+                            actionRunCallback<CalendarWidgetAction>(
+                                actionParametersOf(
+                                    CalendarWidgetAction.actionKey to "select_day",
+                                    CalendarWidgetAction.dateTsKey to 0L
                                 )
-                            }
-                        )
-                ) {
-                    Text(
-                        text = summary,
-                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                        maxLines = 1
+                            )
+                        }
                     )
-                }
+            ) {
+                Text(
+                    text = summaryText,
+                    style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
             }
         } else {
-            val list = if (state.viewMode == "week") state.weekEvents else state.dayEvents
+            val (list, showDateInRow, hint) = if (state.viewMode == "week") {
+                Triple(state.weekEvents, true, "")
+            } else if (state.dayEvents.isNotEmpty()) {
+                Triple(state.dayEvents, false, "")
+            } else if (state.dayOffset == 0 && state.upcomingEvents.isNotEmpty()) {
+                Triple(state.upcomingEvents, true, "近期日程")
+            } else {
+                Triple(emptyList(), false, "")
+            }
+
+            if (hint.isNotBlank()) {
+                Text(
+                    text = hint,
+                    style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+            }
+
             if (list.isEmpty()) {
                 Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
                     Text(
@@ -629,7 +677,7 @@ object CalendarWidgetViews {
             } else {
                 LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                     items(list.take(5)) { ev ->
-                        EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = false, compact = true)
+                        EventRow(ev, theme, storageManager, settings, colorMap, showDate = showDateInRow, showExtraFields = false, compact = true)
                     }
                 }
             }
@@ -637,7 +685,7 @@ object CalendarWidgetViews {
     }
 
     /**
-     * 2×3 / 4×3 竖版与大屏完整主体
+     * 2×3 / 4×3 / 4×4 竖版与大屏完整主体：上方日历 + 下方带精确起止时间的日程流
      */
     @Composable
     fun ColumnScope.TallOrLargeBody(
@@ -650,7 +698,24 @@ object CalendarWidgetViews {
     ) {
         when (state.viewMode) {
             "day" -> {
-                if (state.dayEvents.isEmpty()) {
+                val (list, showDateInRow, hint) = if (state.dayEvents.isNotEmpty()) {
+                    Triple(state.dayEvents, false, "")
+                } else if (state.dayOffset == 0 && state.upcomingEvents.isNotEmpty()) {
+                    Triple(state.upcomingEvents, true, "今日无日程 · 近期安排")
+                } else {
+                    Triple(emptyList(), false, "")
+                }
+
+                if (hint.isNotBlank()) {
+                    Text(
+                        text = hint,
+                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        modifier = GlanceModifier.padding(bottom = 2.dp)
+                    )
+                }
+
+                if (list.isEmpty()) {
                     Box(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), contentAlignment = Alignment.Center) {
                         Text(
                             text = "当日无日程安排 🎉",
@@ -659,8 +724,8 @@ object CalendarWidgetViews {
                     }
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
-                        items(state.dayEvents) { ev ->
-                            EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = settings.showContent, compact = false)
+                        items(list) { ev ->
+                            EventRow(ev, theme, storageManager, settings, colorMap, showDate = showDateInRow, showExtraFields = settings.showContent, compact = false)
                         }
                     }
                 }
@@ -670,6 +735,7 @@ object CalendarWidgetViews {
                 MonthGrid(state = state, weekStartsOn = settings.weekStartsOn, theme = theme, compact = tier == WidgetSizeTier.TALL)
                 Spacer(modifier = GlanceModifier.height(4.dp))
                 val targetList = if (state.selectedDate != null) state.selectedDayEvents else state.monthEvents
+                val showDateInRow = state.selectedDate == null
                 val sectionTitle = if (state.selectedDate != null) {
                     "${SimpleDateFormat("M月d日 E", Locale.CHINESE).format(state.selectedDate)} (${state.selectedDayEvents.size})"
                 } else {
@@ -690,7 +756,7 @@ object CalendarWidgetViews {
                 } else {
                     LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                         items(targetList) { ev ->
-                            EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = false, compact = true)
+                            EventRow(ev, theme, storageManager, settings, colorMap, showDate = showDateInRow, showExtraFields = false, compact = true)
                         }
                     }
                 }
@@ -732,7 +798,7 @@ object CalendarWidgetViews {
                     } else {
                         LazyColumn(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                             items(state.selectedDayEvents) { ev ->
-                                EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = false, compact = false)
+                                EventRow(ev, theme, storageManager, settings, colorMap, showDate = false, showExtraFields = settings.showContent, compact = false)
                             }
                         }
                     }
@@ -764,7 +830,7 @@ object CalendarWidgetViews {
                                     )
                                 }
                                 items(dayList) { ev ->
-                                    EventRow(ev, theme, storageManager, settings, colorMap, showExtraFields = false, compact = true)
+                                    EventRow(ev, theme, storageManager, settings, colorMap, showDate = false, showExtraFields = false, compact = true)
                                 }
                             }
                         }

@@ -35,18 +35,18 @@ enum class WidgetSizeTier {
     val isShort: Boolean get() = this == COMPACT || this == WIDE
 
     companion object {
-        val COMPACT_SIZE = DpSize(120.dp, 120.dp)
-        val WIDE_SIZE = DpSize(240.dp, 120.dp)
-        val TALL_SIZE = DpSize(140.dp, 240.dp)
-        val LARGE_SIZE = DpSize(260.dp, 240.dp)
+        val COMPACT_SIZE = DpSize(110.dp, 110.dp)
+        val WIDE_SIZE = DpSize(185.dp, 110.dp)
+        val TALL_SIZE = DpSize(110.dp, 185.dp)
+        val LARGE_SIZE = DpSize(185.dp, 185.dp)
 
         val RESPONSIVE_MODE: SizeMode = SizeMode.Responsive(
             setOf(COMPACT_SIZE, WIDE_SIZE, TALL_SIZE, LARGE_SIZE)
         )
 
         fun from(size: DpSize): WidgetSizeTier {
-            val isWide = size.width >= 210.dp
-            val isTall = size.height >= 200.dp
+            val isWide = size.width >= 180.dp
+            val isTall = size.height >= 180.dp
             return when {
                 isWide && isTall -> LARGE
                 isWide && !isTall -> WIDE

@@ -36,6 +36,7 @@ object CalendarWidgetKeys {
  */
 data class CalendarWidgetUiState(
     val viewMode: String,
+    val dayOffset: Int,
     val headerTitle: String,
     val headerSubtitle: String,
     val today: Date,
@@ -49,6 +50,7 @@ data class CalendarWidgetUiState(
     val weekEvents: List<CalendarEvent>,
     val monthEvents: List<CalendarEvent>,
     val selectedDayEvents: List<CalendarEvent>,
+    val upcomingEvents: List<CalendarEvent>,
     val eventDayKeys: Set<String>
 ) {
     fun hasEventsOn(date: Date): Boolean = eventDayKeys.contains(dayKey(date))
@@ -133,6 +135,12 @@ object CalendarWidgetStateBuilder {
             emptyList()
         }
 
+        val todayStartTs = dayStartMillis(today)
+        val upcomingEvents = events
+            .filter { it.end >= todayStartTs }
+            .sortedBy { it.start }
+            .take(10)
+
         val headerTitle = when (viewMode) {
             "day" -> {
                 val fmt = SimpleDateFormat("M月d日 E", Locale.CHINESE).format(targetDay)
@@ -158,6 +166,7 @@ object CalendarWidgetStateBuilder {
 
         return CalendarWidgetUiState(
             viewMode = viewMode,
+            dayOffset = dayOffset,
             headerTitle = headerTitle,
             headerSubtitle = headerSubtitle,
             today = today,
@@ -171,6 +180,7 @@ object CalendarWidgetStateBuilder {
             weekEvents = weekEvents,
             monthEvents = monthEvents,
             selectedDayEvents = selectedDayEvents,
+            upcomingEvents = upcomingEvents,
             eventDayKeys = eventDayKeys
         )
     }

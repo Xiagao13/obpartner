@@ -72,7 +72,7 @@ fun DayViewScreen(
     }
 
     val dayEvents = remember(currentDate, events) {
-        events.filter { CalendarUtils.isSameDay(Date(it.start), currentDate) }
+        events.filter { CalendarDisplayFormatter.occursOnDay(it.start, it.end, currentDate) }
     }
 
     val allDayEvents = remember(dayEvents) { dayEvents.filter { it.isAllDay } }
@@ -303,16 +303,14 @@ fun DayViewScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                if (itemHeight >= 55.dp) {
-                                    for (line in formatted.detailLines) {
-                                        Text(
-                                            text = line,
-                                            color = textColor.copy(alpha = 0.82f),
-                                            fontSize = 9.5.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
+                                for (line in formatted.detailLines) {
+                                    Text(
+                                        text = line,
+                                        color = textColor.copy(alpha = 0.82f),
+                                        fontSize = 9.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

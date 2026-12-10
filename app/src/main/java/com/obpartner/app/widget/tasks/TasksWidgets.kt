@@ -224,7 +224,7 @@ private fun TaskCardRow(
         Box(
             modifier = GlanceModifier
                 .size(if (compact) 18.dp else 20.dp)
-                .background(if (theme.id == "light") Color(0x206366F1) else Color(0x33FFFFFF))
+                .background(if (!theme.isDark) Color(0x206366F1) else Color(0x33FFFFFF))
                 .cornerRadius(4.dp)
                 .clickable(
                     actionRunCallback<ToggleTaskAction>(

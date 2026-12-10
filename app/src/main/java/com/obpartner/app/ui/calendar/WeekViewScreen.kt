@@ -105,16 +105,16 @@ fun WeekViewScreen(
         ) { page ->
             val weekDates = remember(page, settings.weekStartsOn) { getDatesForPage(page) }
 
-            // 按日归类事件 / Group events by date
+            // 按日归类事件（支持跨天日程覆盖每一天） / Group events by date
             val allDayEventsByDate = remember(weekDates, events) {
                 weekDates.associateWith { date ->
-                    events.filter { it.isAllDay && CalendarUtils.isSameDay(Date(it.start), date) }
+                    events.filter { it.isAllDay && CalendarDisplayFormatter.occursOnDay(it.start, it.end, date) }
                 }
             }
 
             val timedEventsByDate = remember(weekDates, events) {
                 weekDates.associateWith { date ->
-                    val dayEvents = events.filter { !it.isAllDay && CalendarUtils.isSameDay(Date(it.start), date) }
+                    val dayEvents = events.filter { !it.isAllDay && CalendarDisplayFormatter.occursOnDay(it.start, it.end, date) }
                     EventOverlapCalculator.calculateOverlaps(dayEvents)
                 }
             }
@@ -261,16 +261,14 @@ fun WeekViewScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                if (itemHeight >= 46.dp) {
-                                                    for (line in formatted.detailLines) {
-                                                        Text(
-                                                            text = line,
-                                                            color = textColor.copy(alpha = 0.8f),
-                                                            fontSize = 7.5.sp,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
+                                                for (line in formatted.detailLines) {
+                                                    Text(
+                                                        text = line,
+                                                        color = textColor.copy(alpha = 0.8f),
+                                                        fontSize = 7.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
                                             }
                                         }

@@ -21,10 +21,12 @@ import java.util.Date
  * 日历微件 Glance DataStore 状态键（每个微件实例完全独立隔离）
  */
 object CalendarWidgetKeys {
-    val VIEW_MODE = stringPreferencesKey("view_mode") // "day" | "week" | "month"
+    val VIEW_MODE = stringPreferencesKey("view_mode") // "multi" | "day" | "week" | "month"
     val DAY_OFFSET = intPreferencesKey("day_offset")
     val WEEK_OFFSET = intPreferencesKey("week_offset")
     val MONTH_OFFSET = intPreferencesKey("month_offset")
+    val MULTI_DAY_OFFSET = intPreferencesKey("multi_day_offset")
+    val HOUR_SHIFT = intPreferencesKey("hour_shift")
     val SELECTED_DAY_TS = longPreferencesKey("selected_day_ts")
 }
 
@@ -36,6 +38,8 @@ data class CalendarWidgetUiState(
     val dayOffset: Int,
     val weekOffset: Int,
     val monthOffset: Int,
+    val multiDayOffset: Int,
+    val hourShift: Int,
     val today: Date,
     val targetDay: Date,
     val targetDayLunar: LunarDetails,
@@ -54,6 +58,23 @@ data class CalendarWidgetUiState(
     fun eventsOn(date: Date): List<CalendarEvent> = eventsByDayKey[dayKey(date)].orEmpty()
 
     fun hasEventsOn(date: Date): Boolean = eventsByDayKey.containsKey(dayKey(date))
+
+    /**
+     * 按屏幕宽度生成自适应多日列：
+     * - 3天（手机 2×2）：昨 / 今 / 明（今天居中）
+     * - 5天（平板 2×2）：昨 / 今 / 明 / 后 / 大后天
+     * - 7天（大屏平板 2×2 或 4×2）：标准完整周
+     */
+    fun getMultiDayDates(dayCount: Int): List<Date> {
+        if (dayCount >= 7) return weekDates
+        val startOffset = multiDayOffset - 1
+        return (0 until dayCount).map { i ->
+            Calendar.getInstance().apply {
+                time = today
+                add(Calendar.DAY_OF_YEAR, startOffset + i)
+            }.time
+        }
+    }
 
     companion object {
         fun dayKey(date: Date): String {
@@ -75,16 +96,38 @@ object CalendarWidgetStateBuilder {
         val dayOffset = prefs[CalendarWidgetKeys.DAY_OFFSET] ?: 0
         val weekOffset = prefs[CalendarWidgetKeys.WEEK_OFFSET] ?: 0
         val monthOffset = prefs[CalendarWidgetKeys.MONTH_OFFSET] ?: 0
+        val multiDayOffset = prefs[CalendarWidgetKeys.MULTI_DAY_OFFSET] ?: 0
+        val hourShift = prefs[CalendarWidgetKeys.HOUR_SHIFT] ?: 0
         val selectedDayTs = prefs[CalendarWidgetKeys.SELECTED_DAY_TS] ?: 0L
         val selectedDate = if (selectedDayTs > 0L) Date(selectedDayTs) else null
 
         val today = Date()
 
-        // 按日期建立 O(1) 分组索引（每格按开始时间升序），供真正月历网格与7列周历网格直接渲染
+        // 按日期建立 O(1) 分组索引（完整支持跨天/多天日程覆盖其跨越的每一天，单事件上限 60 天防异常数据）
         val grouped = HashMap<String, MutableList<CalendarEvent>>(events.size.coerceAtLeast(16))
+        val cursorCal = Calendar.getInstance()
+        val endCal = Calendar.getInstance()
         for (ev in events) {
-            val key = CalendarWidgetUiState.dayKey(Date(ev.start))
-            grouped.getOrPut(key) { mutableListOf() }.add(ev)
+            val effectiveEndMs = if (ev.end > ev.start) ev.end - 1L else ev.start
+            cursorCal.timeInMillis = ev.start
+            cursorCal.set(Calendar.HOUR_OF_DAY, 0)
+            cursorCal.set(Calendar.MINUTE, 0)
+            cursorCal.set(Calendar.SECOND, 0)
+            cursorCal.set(Calendar.MILLISECOND, 0)
+
+            endCal.timeInMillis = effectiveEndMs
+            endCal.set(Calendar.HOUR_OF_DAY, 0)
+            endCal.set(Calendar.MINUTE, 0)
+            endCal.set(Calendar.SECOND, 0)
+            endCal.set(Calendar.MILLISECOND, 0)
+
+            var guard = 0
+            while (!cursorCal.after(endCal) && guard < 60) {
+                val key = "${cursorCal.get(Calendar.YEAR)}-${cursorCal.get(Calendar.MONTH)}-${cursorCal.get(Calendar.DAY_OF_MONTH)}"
+                grouped.getOrPut(key) { mutableListOf() }.add(ev)
+                cursorCal.add(Calendar.DAY_OF_YEAR, 1)
+                guard++
+            }
         }
         val eventsByDayKey = grouped.mapValues { (_, list) -> list.sortedBy { it.start } }
 
@@ -127,6 +170,8 @@ object CalendarWidgetStateBuilder {
             dayOffset = dayOffset,
             weekOffset = weekOffset,
             monthOffset = monthOffset,
+            multiDayOffset = multiDayOffset,
+            hourShift = hourShift,
             today = today,
             targetDay = targetDay,
             targetDayLunar = targetDayLunar,
@@ -154,13 +199,15 @@ class CalendarWidgetAction : ActionCallback {
         val viewModeKey = ActionParameters.Key<String>("cal_view_mode")
         val dateTsKey = ActionParameters.Key<Long>("cal_date_ts")
         val widgetKindKey = ActionParameters.Key<String>("cal_widget_kind")
+        val stepDaysKey = ActionParameters.Key<Int>("cal_step_days")
     }
 
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val action = parameters[actionKey] ?: return
         val widgetKind = parameters[widgetKindKey] ?: "4x4"
+        val stepDays = parameters[stepDaysKey] ?: 3
         val defaultMode = when (widgetKind) {
-            "2x2" -> "day"
+            "2x2" -> "multi"
             "4x2" -> "week"
             else -> "month"
         }
@@ -171,6 +218,14 @@ class CalendarWidgetAction : ActionCallback {
 
             when (action) {
                 "nav_prev" -> when (currentMode) {
+                    "multi" -> {
+                        if (stepDays >= 7) {
+                            mutable[CalendarWidgetKeys.WEEK_OFFSET] = (prefs[CalendarWidgetKeys.WEEK_OFFSET] ?: 0) - 1
+                        } else {
+                            mutable[CalendarWidgetKeys.MULTI_DAY_OFFSET] = (prefs[CalendarWidgetKeys.MULTI_DAY_OFFSET] ?: 0) - stepDays
+                        }
+                        mutable.remove(CalendarWidgetKeys.SELECTED_DAY_TS)
+                    }
                     "day" -> mutable[CalendarWidgetKeys.DAY_OFFSET] = (prefs[CalendarWidgetKeys.DAY_OFFSET] ?: 0) - 1
                     "month" -> {
                         mutable[CalendarWidgetKeys.MONTH_OFFSET] = (prefs[CalendarWidgetKeys.MONTH_OFFSET] ?: 0) - 1
@@ -182,6 +237,14 @@ class CalendarWidgetAction : ActionCallback {
                     }
                 }
                 "nav_next" -> when (currentMode) {
+                    "multi" -> {
+                        if (stepDays >= 7) {
+                            mutable[CalendarWidgetKeys.WEEK_OFFSET] = (prefs[CalendarWidgetKeys.WEEK_OFFSET] ?: 0) + 1
+                        } else {
+                            mutable[CalendarWidgetKeys.MULTI_DAY_OFFSET] = (prefs[CalendarWidgetKeys.MULTI_DAY_OFFSET] ?: 0) + stepDays
+                        }
+                        mutable.remove(CalendarWidgetKeys.SELECTED_DAY_TS)
+                    }
                     "day" -> mutable[CalendarWidgetKeys.DAY_OFFSET] = (prefs[CalendarWidgetKeys.DAY_OFFSET] ?: 0) + 1
                     "month" -> {
                         mutable[CalendarWidgetKeys.MONTH_OFFSET] = (prefs[CalendarWidgetKeys.MONTH_OFFSET] ?: 0) + 1
@@ -196,10 +259,24 @@ class CalendarWidgetAction : ActionCallback {
                     mutable[CalendarWidgetKeys.DAY_OFFSET] = 0
                     mutable[CalendarWidgetKeys.WEEK_OFFSET] = 0
                     mutable[CalendarWidgetKeys.MONTH_OFFSET] = 0
+                    mutable[CalendarWidgetKeys.MULTI_DAY_OFFSET] = 0
+                    mutable[CalendarWidgetKeys.HOUR_SHIFT] = 0
                     mutable.remove(CalendarWidgetKeys.SELECTED_DAY_TS)
+                }
+                "time_up" -> {
+                    val cur = prefs[CalendarWidgetKeys.HOUR_SHIFT] ?: 0
+                    mutable[CalendarWidgetKeys.HOUR_SHIFT] = (cur - 4).coerceAtLeast(-20)
+                }
+                "time_down" -> {
+                    val cur = prefs[CalendarWidgetKeys.HOUR_SHIFT] ?: 0
+                    mutable[CalendarWidgetKeys.HOUR_SHIFT] = (cur + 4).coerceAtMost(20)
+                }
+                "time_reset" -> {
+                    mutable[CalendarWidgetKeys.HOUR_SHIFT] = 0
                 }
                 "set_view" -> {
                     mutable[CalendarWidgetKeys.VIEW_MODE] = parameters[viewModeKey] ?: defaultMode
+                    mutable[CalendarWidgetKeys.HOUR_SHIFT] = 0
                     mutable.remove(CalendarWidgetKeys.SELECTED_DAY_TS)
                 }
                 "select_day" -> {

@@ -7,6 +7,7 @@ import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
+import androidx.glance.LocalSize
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
@@ -34,10 +35,12 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 /**
- * 1. 日历 2×2 · 支持 日 / 周 / 月 切换的紧凑桌面日历
+ * 1. 日历 2×2 · 手机/平板自适应（多日时间轴 | 月视图）
+ * - 手机 2×2：3天（昨/今/明）+ 当前时间相邻5小时窗口；月视图为干净圆点网格，点击展开当日日程
+ * - 平板 2×2：自动扩为 5天（宽屏 7天）+ 10-12小时完整时间轴；月视图格内直接展示带时间日程条
  */
 class CalendarWidget2x2 : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SizeMode.Single
+    override val sizeMode: SizeMode = SizeMode.Exact
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -48,118 +51,114 @@ class CalendarWidget2x2 : GlanceAppWidget() {
         val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
-            val prefs = currentState<Preferences>()
-            val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "day")
-            val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
-
-            val title = when (state.viewMode) {
-                "week" -> {
-                    val fmt = SimpleDateFormat("M.d", Locale.getDefault())
-                    "${fmt.format(state.weekDates.first())}-${fmt.format(state.weekDates.last())}"
-                }
-                "month" -> SimpleDateFormat("M月", Locale.CHINESE).format(state.targetMonthDate)
-                else -> SimpleDateFormat("M/d E", Locale.CHINESE).format(state.targetDay)
+            val size = LocalSize.current
+            val isTabletWidth = size.width >= 200.dp
+            val isWideTablet = size.width >= 265.dp
+            val isLargeHeight = size.height >= 185.dp
+            val dayCount = when {
+                isWideTablet -> 7
+                isTabletWidth -> 5
+                else -> 3
             }
 
-            WidgetGlassShell(theme = theme, compactPadding = true) {
-                // 顶栏：紧凑标题 + ◀ 今 ▶ + 日/周/月切换
+            val prefs = currentState<Preferences>()
+            val rawState = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "multi")
+            val activeMode = if (rawState.viewMode == "month") "month" else "multi"
+            val multiDates = rawState.getMultiDayDates(dayCount)
+            val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+
+            val title = if (activeMode == "month") {
+                SimpleDateFormat("M月", Locale.CHINESE).format(rawState.targetMonthDate)
+            } else {
+                val fmt = SimpleDateFormat("M/d", Locale.getDefault())
+                "${fmt.format(multiDates.first())}-${SimpleDateFormat("d", Locale.getDefault()).format(multiDates.last())}"
+            }
+
+            val multiLabel = if (dayCount >= 7) "周" else "${dayCount}日"
+            val outerInset = if (isLargeHeight) 16f else 12f
+            val headerReserve = if (isLargeHeight) 24f else 20f
+            val bodyHeightDp = (size.height.value - outerInset - headerReserve).coerceAtLeast(95f)
+
+            WidgetGlassShell(
+                theme = theme,
+                compactPadding = isLargeHeight,
+                tightPadding = !isLargeHeight
+            ) {
+                // 极简顶栏：◀ 日期(点按回今天) ▶  +  3日/5日 | 月
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    CalendarWidgetComponents.NavControls(
+                        widgetKind = "2x2",
+                        theme = theme,
+                        compact = isTabletWidth,
+                        tiny = !isTabletWidth,
+                        showTodayBtn = isTabletWidth,
+                        stepDays = dayCount
+                    )
+                    Spacer(modifier = GlanceModifier.width(3.dp))
                     Text(
                         text = title,
-                        style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                        style = TextStyle(
+                            color = ColorProvider(theme.headerText),
+                            fontSize = if (isTabletWidth) 10.5.sp else 9.sp,
+                            fontWeight = FontWeight.Bold
+                        ),
                         maxLines = 1,
                         modifier = GlanceModifier
                             .defaultWeight()
-                            .clickable(actionStartActivity(openAppIntent))
+                            .clickable(
+                                actionRunCallback<CalendarWidgetAction>(
+                                    actionParametersOf(
+                                        CalendarWidgetAction.actionKey to "reset_today",
+                                        CalendarWidgetAction.widgetKindKey to "2x2"
+                                    )
+                                )
+                            )
                     )
-                    CalendarWidgetComponents.NavControls(widgetKind = "2x2", theme = theme, tiny = true)
-                    Spacer(modifier = GlanceModifier.width(2.dp))
                     CalendarWidgetComponents.ViewModeTabs(
-                        modes = listOf("day" to "日", "week" to "周", "month" to "月"),
-                        activeMode = state.viewMode,
+                        modes = listOf("multi" to multiLabel, "month" to "月"),
+                        activeMode = activeMode,
                         widgetKind = "2x2",
                         theme = theme,
-                        tiny = true
+                        compact = isTabletWidth,
+                        tiny = !isTabletWidth
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(3.dp))
+                Spacer(modifier = GlanceModifier.height(2.dp))
 
-                when (state.viewMode) {
-                    "week" -> {
-                        CalendarWidgetComponents.WeekCalendarGrid(
-                            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-                            state = state,
-                            theme = theme,
-                            storageManager = storageManager,
-                            settings = settings,
-                            colorMap = colorMap,
-                            maxEventsPerDay = 2,
-                            compact = true,
-                            showLunar = false
-                        )
-                    }
-
-                    "month" -> {
-                        val selected = state.selectedDate
-                        if (selected != null) {
-                            // 点击月历日期格后展开该日精确时间轴日程
-                            Row(
-                                modifier = GlanceModifier.fillMaxWidth().padding(bottom = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "${SimpleDateFormat("M月d日 E", Locale.CHINESE).format(selected)} (${state.selectedDayEvents.size})",
-                                    style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 9.sp, fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    modifier = GlanceModifier.defaultWeight()
-                                )
-                                Text(
-                                    text = "返回月历 ✕",
-                                    style = TextStyle(color = ColorProvider(theme.accent), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                    modifier = GlanceModifier.clickable(
-                                        actionRunCallback<CalendarWidgetAction>(
-                                            actionParametersOf(
-                                                CalendarWidgetAction.actionKey to "select_day",
-                                                CalendarWidgetAction.dateTsKey to 0L,
-                                                CalendarWidgetAction.widgetKindKey to "2x2"
-                                            )
+                if (activeMode == "month") {
+                    val selected = rawState.selectedDate
+                    if (selected != null && !isLargeHeight) {
+                        // 手机 2×2 点击月历格后展开该日精确时间轴日程
+                        Row(
+                            modifier = GlanceModifier.fillMaxWidth().padding(bottom = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${SimpleDateFormat("M/d E", Locale.CHINESE).format(selected)} (${rawState.selectedDayEvents.size})",
+                                style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity(openAppIntent))
+                            )
+                            Text(
+                                text = "返回月历 ✕",
+                                style = TextStyle(color = ColorProvider(theme.accent), fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                modifier = GlanceModifier.clickable(
+                                    actionRunCallback<CalendarWidgetAction>(
+                                        actionParametersOf(
+                                            CalendarWidgetAction.actionKey to "select_day",
+                                            CalendarWidgetAction.dateTsKey to 0L,
+                                            CalendarWidgetAction.widgetKindKey to "2x2"
                                         )
                                     )
                                 )
-                            }
-                            CalendarWidgetComponents.DayTimelineList(
-                                events = state.selectedDayEvents,
-                                maxItems = 3,
-                                theme = theme,
-                                storageManager = storageManager,
-                                settings = settings,
-                                colorMap = colorMap,
-                                showExtraFields = false,
-                                compact = true,
-                                emptyText = "当日无日程"
-                            )
-                        } else {
-                            CalendarWidgetComponents.MonthCalendarGrid(
-                                modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
-                                state = state,
-                                weekStartsOn = settings.weekStartsOn,
-                                widgetKind = "2x2",
-                                theme = theme,
-                                settings = settings,
-                                colorMap = colorMap,
-                                maxPillsPerCell = 1,
-                                compact = true
                             )
                         }
-                    }
-
-                    else -> {
                         CalendarWidgetComponents.DayTimelineList(
-                            events = state.dayEvents,
+                            events = rawState.selectedDayEvents,
                             maxItems = 3,
                             theme = theme,
                             storageManager = storageManager,
@@ -169,7 +168,86 @@ class CalendarWidget2x2 : GlanceAppWidget() {
                             compact = true,
                             emptyText = "当日无日程"
                         )
+                    } else {
+                        CalendarWidgetComponents.MonthCalendarGrid(
+                            modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                            state = rawState,
+                            weekStartsOn = settings.weekStartsOn,
+                            widgetKind = "2x2",
+                            theme = theme,
+                            settings = settings,
+                            colorMap = colorMap,
+                            maxPillsPerCell = if (isLargeHeight) (if (selected != null) 1 else 2) else 0,
+                            compact = !isLargeHeight,
+                            showLunar = isLargeHeight
+                        )
+                        if (selected != null && isLargeHeight) {
+                            Spacer(modifier = GlanceModifier.height(3.dp))
+                            Column(
+                                modifier = GlanceModifier
+                                    .fillMaxWidth()
+                                    .background(theme.cardBg)
+                                    .cornerRadius(6.dp)
+                                    .padding(horizontal = 5.dp, vertical = 3.dp)
+                            ) {
+                                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${SimpleDateFormat("M月d日 E", Locale.CHINESE).format(selected)} (${rawState.selectedDayEvents.size})",
+                                        style = TextStyle(color = ColorProvider(theme.highlight), fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        modifier = GlanceModifier.defaultWeight()
+                                    )
+                                    Text(
+                                        text = "收起 ✕",
+                                        style = TextStyle(color = ColorProvider(theme.accent), fontSize = 8.sp, fontWeight = FontWeight.Bold),
+                                        modifier = GlanceModifier.clickable(
+                                            actionRunCallback<CalendarWidgetAction>(
+                                                actionParametersOf(
+                                                    CalendarWidgetAction.actionKey to "select_day",
+                                                    CalendarWidgetAction.dateTsKey to 0L,
+                                                    CalendarWidgetAction.widgetKindKey to "2x2"
+                                                )
+                                            )
+                                        )
+                                    )
+                                }
+                                if (rawState.selectedDayEvents.isEmpty()) {
+                                    Text(
+                                        text = "当日无日程",
+                                        style = TextStyle(color = ColorProvider(theme.subText), fontSize = 8.5.sp),
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    for (ev in rawState.selectedDayEvents.take(2)) {
+                                        CalendarWidgetComponents.DayTimelineCard(
+                                            event = ev,
+                                            theme = theme,
+                                            storageManager = storageManager,
+                                            settings = settings,
+                                            colorMap = colorMap,
+                                            showExtraFields = false,
+                                            compact = true
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
+                } else {
+                    CalendarWidgetComponents.TimeAxisCalendarGrid(
+                        modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                        dates = multiDates,
+                        bodyHeightDp = bodyHeightDp,
+                        isLargeHeight = isLargeHeight,
+                        hourShift = rawState.hourShift,
+                        widgetKind = "2x2",
+                        state = rawState,
+                        theme = theme,
+                        storageManager = storageManager,
+                        settings = settings,
+                        colorMap = colorMap,
+                        showLunar = isLargeHeight && isTabletWidth
+                    )
                 }
             }
         }
@@ -177,10 +255,10 @@ class CalendarWidget2x2 : GlanceAppWidget() {
 }
 
 /**
- * 2. 日历 4×2 · 宽版日/周/月视图（周模式：7列并排周历；月模式：左月历+右选中日时间轴；日模式：当日时间轴）
+ * 2. 日历 4×2 · 主打 7 列完整周时间轴（支持 日 / 周 / 月 切换，手机 5 小时窗口，平板 10-12 小时完整时间轴）
  */
 class CalendarWidget4x2 : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SizeMode.Single
+    override val sizeMode: SizeMode = SizeMode.Exact
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -191,6 +269,9 @@ class CalendarWidget4x2 : GlanceAppWidget() {
         val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
+            val size = LocalSize.current
+            val isLargeHeight = size.height >= 185.dp
+
             val prefs = currentState<Preferences>()
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "week")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
@@ -204,12 +285,18 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                 }
             }
 
-            WidgetGlassShell(theme = theme, compactPadding = true) {
+            val bodyHeightDp = (size.height.value - (if (isLargeHeight) 16f else 12f) - 24f).coerceAtLeast(95f)
+
+            WidgetGlassShell(
+                theme = theme,
+                compactPadding = isLargeHeight,
+                tightPadding = !isLargeHeight
+            ) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CalendarWidgetComponents.NavControls(widgetKind = "4x2", theme = theme, compact = true)
+                    CalendarWidgetComponents.NavControls(widgetKind = "4x2", theme = theme, compact = true, stepDays = 7)
                     Spacer(modifier = GlanceModifier.width(6.dp))
                     Text(
                         text = title,
@@ -228,25 +315,24 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(4.dp))
+                Spacer(modifier = GlanceModifier.height(3.dp))
 
                 when (state.viewMode) {
                     "day" -> {
                         CalendarWidgetComponents.DayTimelineList(
                             events = state.dayEvents,
-                            maxItems = 3,
+                            maxItems = if (isLargeHeight) 6 else 3,
                             theme = theme,
                             storageManager = storageManager,
                             settings = settings,
                             colorMap = colorMap,
                             showExtraFields = settings.showContent,
-                            compact = true,
+                            compact = !isLargeHeight,
                             emptyText = "当日无日程"
                         )
                     }
 
                     "month" -> {
-                        // 宽屏 4x2 月模式：左 7 列月历 + 右选中日/今日时间轴详情
                         val focusDate = state.selectedDate ?: state.today
                         val focusEvents = if (state.selectedDate != null) state.selectedDayEvents else state.todayEvents
 
@@ -260,7 +346,8 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                                 settings = settings,
                                 colorMap = colorMap,
                                 maxPillsPerCell = 0,
-                                compact = true
+                                compact = true,
+                                showLunar = false
                             )
                             Spacer(modifier = GlanceModifier.width(6.dp))
                             Box(modifier = GlanceModifier.width(1.dp).fillMaxHeight().background(theme.dividerColor)) {}
@@ -274,12 +361,12 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                                 )
                                 CalendarWidgetComponents.DayTimelineList(
                                     events = focusEvents,
-                                    maxItems = 3,
+                                    maxItems = if (isLargeHeight) 5 else 3,
                                     theme = theme,
                                     storageManager = storageManager,
                                     settings = settings,
                                     colorMap = colorMap,
-                                    showExtraFields = false,
+                                    showExtraFields = isLargeHeight && settings.showContent,
                                     compact = true,
                                     emptyText = "当日无日程"
                                 )
@@ -288,16 +375,19 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                     }
 
                     else -> {
-                        CalendarWidgetComponents.WeekCalendarGrid(
+                        CalendarWidgetComponents.TimeAxisCalendarGrid(
                             modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                            dates = state.weekDates,
+                            bodyHeightDp = bodyHeightDp,
+                            isLargeHeight = isLargeHeight,
+                            hourShift = state.hourShift,
+                            widgetKind = "4x2",
                             state = state,
                             theme = theme,
                             storageManager = storageManager,
                             settings = settings,
                             colorMap = colorMap,
-                            maxEventsPerDay = 2,
-                            compact = true,
-                            showLunar = false
+                            showLunar = isLargeHeight
                         )
                     }
                 }
@@ -307,10 +397,10 @@ class CalendarWidget4x2 : GlanceAppWidget() {
 }
 
 /**
- * 3. 日历 4×4 · 完整日/周/月视图（真正的格内日程月历、7列周历、单日时间轴）
+ * 3. 日历 4×4 · 完整日/周/月视图（格内带时间日程月历、7列完整时间轴周历、单日时间轴）
  */
 class CalendarWidget4x4 : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SizeMode.Single
+    override val sizeMode: SizeMode = SizeMode.Exact
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -321,6 +411,7 @@ class CalendarWidget4x4 : GlanceAppWidget() {
         val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
+            val size = LocalSize.current
             val prefs = currentState<Preferences>()
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "month")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
@@ -339,12 +430,14 @@ class CalendarWidget4x4 : GlanceAppWidget() {
                 else -> "本月 ${state.monthEvents.size} 项"
             }
 
+            val bodyHeightDp = (size.height.value - 16f - 34f).coerceAtLeast(180f)
+
             WidgetGlassShell(theme = theme, compactPadding = true) {
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CalendarWidgetComponents.NavControls(widgetKind = "4x4", theme = theme, compact = false)
+                    CalendarWidgetComponents.NavControls(widgetKind = "4x4", theme = theme, compact = false, stepDays = 7)
                     Spacer(modifier = GlanceModifier.width(6.dp))
                     Column(
                         modifier = GlanceModifier
@@ -371,13 +464,13 @@ class CalendarWidget4x4 : GlanceAppWidget() {
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(5.dp))
+                Spacer(modifier = GlanceModifier.height(4.dp))
 
                 when (state.viewMode) {
                     "day" -> {
                         CalendarWidgetComponents.DayTimelineList(
                             events = state.dayEvents,
-                            maxItems = 6,
+                            maxItems = 7,
                             theme = theme,
                             storageManager = storageManager,
                             settings = settings,
@@ -389,15 +482,18 @@ class CalendarWidget4x4 : GlanceAppWidget() {
                     }
 
                     "week" -> {
-                        CalendarWidgetComponents.WeekCalendarGrid(
+                        CalendarWidgetComponents.TimeAxisCalendarGrid(
                             modifier = GlanceModifier.fillMaxWidth().defaultWeight(),
+                            dates = state.weekDates,
+                            bodyHeightDp = bodyHeightDp,
+                            isLargeHeight = true,
+                            hourShift = state.hourShift,
+                            widgetKind = "4x4",
                             state = state,
                             theme = theme,
                             storageManager = storageManager,
                             settings = settings,
                             colorMap = colorMap,
-                            maxEventsPerDay = 4,
-                            compact = false,
                             showLunar = true
                         )
                     }
@@ -413,7 +509,8 @@ class CalendarWidget4x4 : GlanceAppWidget() {
                             settings = settings,
                             colorMap = colorMap,
                             maxPillsPerCell = if (hasSelected) 1 else 2,
-                            compact = false
+                            compact = false,
+                            showLunar = true
                         )
 
                         if (hasSelected) {
@@ -538,7 +635,7 @@ class CalendarWidget4x1 : GlanceAppWidget() {
                     } else {
                         val openEvIntent = storageManager.createOpenObsidianIntent(focusEvent.path, focusEvent.vaultRelativePath)
                         val formatted = CalendarDisplayFormatter.format(focusEvent, settings)
-                        val accentColor = ColorUtils.stringToColor(focusEvent.colorValue, isDark = theme.id != "light", mode = "border", colorMap = colorMap)
+                        val accentColor = ColorUtils.stringToColor(focusEvent.colorValue, isDark = theme.isDark, mode = "border", colorMap = colorMap)
 
                         Box(
                             modifier = GlanceModifier
@@ -560,7 +657,7 @@ class CalendarWidget4x1 : GlanceAppWidget() {
                                 maxLines = 1
                             )
                             Text(
-                                text = formatted.compactInline,
+                                text = formatted.compactInline.ifBlank { formatted.timeRange },
                                 style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 11.sp, fontWeight = FontWeight.Bold),
                                 maxLines = 1
                             )

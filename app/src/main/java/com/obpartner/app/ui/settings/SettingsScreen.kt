@@ -9,8 +9,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.obpartner.app.calendar.ColorUtils
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.AppSettings
 
@@ -397,35 +401,80 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
-        // 5. 桌面微件视觉风格 (毛玻璃/暗黑/极黑/透白) / Desktop Widget Visual Theme
-        Text(text = "桌面小部件视觉风格", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            FilterChip(
-                selected = widgetTheme.equals("glass", ignoreCase = true),
-                onClick = { widgetTheme = "glass" },
-                label = { Text("柔光玻璃 ✨") }
-            )
-            FilterChip(
-                selected = widgetTheme.equals("dark", ignoreCase = true),
-                onClick = { widgetTheme = "dark" },
-                label = { Text("深空暗黑") }
-            )
-            FilterChip(
-                selected = widgetTheme.equals("amoled", ignoreCase = true),
-                onClick = { widgetTheme = "amoled" },
-                label = { Text("纯粹极黑") }
-            )
-            FilterChip(
-                selected = widgetTheme.equals("light", ignoreCase = true),
-                onClick = { widgetTheme = "light" },
-                label = { Text("晨曦透白") }
-            )
+        // 5. 桌面微件视觉风格（10 套主题带实时配色预览）
+        Text(text = "桌面小部件视觉风格 (10套)", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        val allThemes = remember { ColorUtils.allWidgetThemes() }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            allThemes.chunked(2).forEach { pair ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    pair.forEach { t ->
+                        val isSelected = widgetTheme.equals(t.id, ignoreCase = true)
+                        val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                )
+                                .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
+                                .clickable { widgetTheme = t.id }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(t.widgetBg.copy(alpha = 1f))
+                                    .border(1.dp, t.glassBorder.copy(alpha = 0.7f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(t.accent)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(t.highlight)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = t.name,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = t.subtitle,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    if (pair.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
         }
         Text(
-            text = "默认推荐「柔光玻璃」，具备 70% 柔光暗晶透光与柔白微边框，透出壁纸质感极佳；修改保存后立即全量同步到桌面微件。",
+            text = "包含极简全透、手账纸感、苹果纯白、柔光玻璃等 10 套风格；保存后立即同步到所有桌面小组件。",
             fontSize = 12.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -477,8 +526,8 @@ fun SettingsScreen(
         OutlinedTextField(
             value = displayProp,
             onValueChange = { displayProp = it },
-            label = { Text("卡片主标题属性键 (留空时默认使用笔记文件名或 title)") },
-            placeholder = { Text("例如: student") },
+            label = { Text("卡片主标题属性键 (留空则不显示文件名，仅展示下方约定字段)") },
+            placeholder = { Text("例如: student（如需文件名可填 file.name）") },
             modifier = Modifier.fillMaxWidth()
         )
 

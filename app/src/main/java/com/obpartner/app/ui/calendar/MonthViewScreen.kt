@@ -68,9 +68,9 @@ fun MonthViewScreen(
         CalendarUtils.generateMonthCells(currentMonthDate, settings.weekStartsOn)
     }
 
-    // 选中日期的日程列表 / Events for selected day
+    // 选中日期的日程列表（支持跨天日程） / Events for selected day
     val selectedDayEvents = remember(selectedDate, events) {
-        events.filter { CalendarUtils.isSameDay(Date(it.start), selectedDate) }
+        events.filter { CalendarDisplayFormatter.occursOnDay(it.start, it.end, selectedDate) }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -144,7 +144,7 @@ fun MonthViewScreen(
                             val cell = cells[cellIndex]
                             val isSelected = CalendarUtils.isSameDay(cell.date, selectedDate)
                             val dayEvents = remember(cell.date, events) {
-                                events.filter { CalendarUtils.isSameDay(Date(it.start), cell.date) }
+                                events.filter { CalendarDisplayFormatter.occursOnDay(it.start, it.end, cell.date) }
                             }
                             val lunar = remember(cell.date) { LunarHelper.getLunarDetails(cell.date) }
 

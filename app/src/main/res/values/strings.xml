@@ -1,13 +1,13 @@
 <resources>
     <string name="app_name">OBpartner</string>
-    <string name="widget_calendar_2x2_title">日历 2×2 · 今日卡</string>
-    <string name="widget_calendar_2x2_desc">2×2 今日日程速览，直接展示精确起止时间与日程标题</string>
-    <string name="widget_calendar_4x2_title">日历 4×2 · 周/日横条</string>
-    <string name="widget_calendar_4x2_desc">4×2 横版日历，左侧大字日期与切换，右侧直接展示具体日程流</string>
-    <string name="widget_calendar_4x4_title">日历 4×4 · 完整视图</string>
-    <string name="widget_calendar_4x4_desc">4×4 完整日/周/月视图，下方直接展示具体日程与精确时间</string>
+    <string name="widget_calendar_2x2_title">日历 2×2 · 自适应多日/月</string>
+    <string name="widget_calendar_2x2_desc">手机显示3日当前时段窗口与月历，平板自动扩展为5~7日完整时间轴与格内日程月历</string>
+    <string name="widget_calendar_4x2_title">日历 4×2 · 周时间轴</string>
+    <string name="widget_calendar_4x2_desc">7列周时间轴（手机5小时窗口/平板完整时段），支持切换日/周/月视图</string>
+    <string name="widget_calendar_4x4_title">日历 4×4 · 完整日/周/月</string>
+    <string name="widget_calendar_4x4_desc">完整月历（格内带时间日程与休班标记）、7列周时间轴与单日日程流</string>
     <string name="widget_calendar_4x1_title">日历 4×1 · 下一条日程</string>
-    <string name="widget_calendar_4x1_desc">4×1 单行精简提示条，一眼看到下一条日程与精确时间</string>
+    <string name="widget_calendar_4x1_desc">4×1 单行精简提示条，一眼看到下一条日程的时间与约定内容</string>
     <string name="widget_tasks_2x2_title">待办 2×2 · 速览</string>
     <string name="widget_tasks_2x2_desc">2×2 精简待办看板，一键勾选完成并回写 Obsidian</string>
     <string name="widget_tasks_4x2_title">待办 4×2 · 清单</string>

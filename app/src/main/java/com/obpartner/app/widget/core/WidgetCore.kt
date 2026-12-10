@@ -30,11 +30,24 @@ import kotlinx.coroutines.launch
 fun WidgetGlassShell(
     theme: WidgetThemeConfig,
     compactPadding: Boolean = false,
+    tightPadding: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val outerRadius = if (compactPadding) 14.dp else 18.dp
-    val innerRadius = if (compactPadding) 13.dp else 17.dp
-    val innerPad = if (compactPadding) 7.dp else 9.dp
+    val outerRadius = when {
+        tightPadding -> 14.dp
+        compactPadding -> 14.dp
+        else -> 18.dp
+    }
+    val innerRadius = when {
+        tightPadding -> 13.dp
+        compactPadding -> 13.dp
+        else -> 17.dp
+    }
+    val innerPad = when {
+        tightPadding -> 5.dp
+        compactPadding -> 7.dp
+        else -> 9.dp
+    }
 
     Box(
         modifier = GlanceModifier

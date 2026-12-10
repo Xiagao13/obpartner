@@ -141,7 +141,7 @@ object MarkdownEventScanner {
         val durationHours = (endDate.time - startDate.time).toDouble() / (1000 * 60 * 60)
         val isAllDay = durationHours >= allDayThresholdHours || isCrossDay
 
-        // 4. 计算显示文本 displayText (优先 displayProp -> 约定 displayFields 首字段 -> 兜底 title/文件名)
+        // 4. 计算显示文本 displayText (严格对齐 Freepace CalendarBlock.tsx：默认不回退笔记文件名)
         val effectiveDisplayProp = source?.displayProp?.ifBlank { settings.displayProp } ?: settings.displayProp
         val effectiveDisplayFields = source?.displayFields?.takeIf { it.isNotEmpty() }
             ?: settings.displayFields.split(",", "，", ";", "；").map { it.trim() }.filter { it.isNotEmpty() }
@@ -149,13 +149,17 @@ object MarkdownEventScanner {
             ?: fileName.removeSuffix(".md").removeSuffix(".markdown")
 
         val displayText = when {
+            effectiveDisplayProp.equals("file.name", ignoreCase = true) -> baseTitle
             effectiveDisplayProp.isNotBlank() && !frontmatter[effectiveDisplayProp]?.toString().isNullOrBlank() ->
                 frontmatter[effectiveDisplayProp].toString().trim()
             else -> {
-                val firstFieldVal = effectiveDisplayFields
-                    .filter { !it.equals("file.name", ignoreCase = true) }
-                    .firstNotNullOfOrNull { key -> frontmatter[key]?.toString()?.trim()?.takeIf { it.isNotBlank() } }
-                firstFieldVal ?: baseTitle
+                effectiveDisplayFields.firstNotNullOfOrNull { key ->
+                    if (key.equals("file.name", ignoreCase = true)) {
+                        baseTitle.takeIf { it.isNotBlank() }
+                    } else {
+                        frontmatter[key]?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                    }
+                }.orEmpty()
             }
         }
 

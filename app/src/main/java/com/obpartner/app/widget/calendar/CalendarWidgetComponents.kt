@@ -46,30 +46,30 @@ object CalendarWidgetComponents {
         showTodayBtn: Boolean = true,
         stepDays: Int = 3
     ) {
-        val hPad = when {
-            tiny -> 3.dp
-            compact -> 4.dp
-            else -> 6.dp
+        val btnW = when {
+            tiny -> 24.dp
+            compact -> 28.dp
+            else -> 32.dp
         }
-        val vPad = when {
-            tiny -> 1.5.dp
-            compact -> 2.dp
-            else -> 3.dp
+        val btnH = when {
+            tiny -> 24.dp
+            compact -> 26.dp
+            else -> 28.dp
         }
         val fontSize = when {
-            tiny -> 8.sp
-            compact -> 9.sp
-            else -> 10.5.sp
+            tiny -> 11.sp
+            compact -> 12.sp
+            else -> 13.sp
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
-            NavBtn("◀", "nav_prev", widgetKind, stepDays, theme.subText, theme.cardBg, hPad, vPad, fontSize)
+            NavBtn("◀", "nav_prev", widgetKind, stepDays, theme.headerText, theme.cardBg, btnW, btnH, fontSize)
             if (showTodayBtn) {
-                Spacer(modifier = GlanceModifier.width(if (tiny) 1.5.dp else 2.dp))
-                NavBtn("今", "reset_today", widgetKind, stepDays, theme.accent, theme.cardBg, hPad, vPad, fontSize)
+                Spacer(modifier = GlanceModifier.width(3.dp))
+                NavBtn("今", "reset_today", widgetKind, stepDays, theme.accent, theme.cardBg, btnW, btnH, fontSize)
             }
-            Spacer(modifier = GlanceModifier.width(if (tiny) 1.5.dp else 2.dp))
-            NavBtn("▶", "nav_next", widgetKind, stepDays, theme.subText, theme.cardBg, hPad, vPad, fontSize)
+            Spacer(modifier = GlanceModifier.width(3.dp))
+            NavBtn("▶", "nav_next", widgetKind, stepDays, theme.headerText, theme.cardBg, btnW, btnH, fontSize)
         }
     }
 
@@ -81,14 +81,16 @@ object CalendarWidgetComponents {
         stepDays: Int,
         textColor: Color,
         bgColor: Color,
-        hPad: androidx.compose.ui.unit.Dp,
-        vPad: androidx.compose.ui.unit.Dp,
+        btnW: androidx.compose.ui.unit.Dp,
+        btnH: androidx.compose.ui.unit.Dp,
         fontSize: androidx.compose.ui.unit.TextUnit
     ) {
         Box(
             modifier = GlanceModifier
+                .width(btnW)
+                .height(btnH)
                 .background(bgColor)
-                .cornerRadius(4.dp)
+                .cornerRadius(6.dp)
                 .clickable(
                     actionRunCallback<CalendarWidgetAction>(
                         actionParametersOf(
@@ -103,8 +105,7 @@ object CalendarWidgetComponents {
             Text(
                 text = label,
                 style = TextStyle(color = ColorProvider(textColor), fontSize = fontSize, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                modifier = GlanceModifier.padding(horizontal = hPad, vertical = vPad)
+                maxLines = 1
             )
         }
     }
@@ -119,34 +120,36 @@ object CalendarWidgetComponents {
         tiny: Boolean = false
     ) {
         val hPad = when {
-            tiny -> 3.5.dp
-            compact -> 4.5.dp
-            else -> 6.5.dp
+            tiny -> 7.dp
+            compact -> 9.dp
+            else -> 11.dp
         }
-        val vPad = when {
-            tiny -> 1.5.dp
-            compact -> 2.dp
-            else -> 3.dp
+        val tabH = when {
+            tiny -> 24.dp
+            compact -> 26.dp
+            else -> 28.dp
         }
         val fontSize = when {
-            tiny -> 8.sp
-            compact -> 9.sp
-            else -> 10.5.sp
+            tiny -> 10.sp
+            compact -> 11.sp
+            else -> 12.sp
         }
 
         Row(
             modifier = GlanceModifier
                 .background(theme.cardBg)
-                .cornerRadius(5.dp)
-                .padding(1.dp),
+                .cornerRadius(7.dp)
+                .padding(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             modes.forEach { (modeKey, modeLabel) ->
                 val isActive = activeMode == modeKey
                 Box(
                     modifier = GlanceModifier
+                        .height(tabH)
                         .background(if (isActive) theme.accent else Color.Transparent)
-                        .cornerRadius(4.dp)
+                        .cornerRadius(5.dp)
+                        .padding(horizontal = hPad)
                         .clickable(
                             actionRunCallback<CalendarWidgetAction>(
                                 actionParametersOf(
@@ -161,12 +164,11 @@ object CalendarWidgetComponents {
                     Text(
                         text = modeLabel,
                         style = TextStyle(
-                            color = ColorProvider(if (isActive) Color.White else theme.subText),
+                            color = ColorProvider(if (isActive) Color.White else theme.headerText),
                             fontSize = fontSize,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium
                         ),
-                        maxLines = 1,
-                        modifier = GlanceModifier.padding(horizontal = hPad, vertical = vPad)
+                        maxLines = 1
                     )
                 }
             }
@@ -353,7 +355,7 @@ object CalendarWidgetComponents {
 
         val headerHeightDp = if (showLunar) 22f else 16f
         val allDayHeightDp = if (hasAllDay) 14f else 0f
-        val footerHeightDp = 12f
+        val footerHeightDp = if (isCompact) 22f else 24f
         val availableGridHeight = (bodyHeightDp - headerHeightDp - allDayHeightDp - footerHeightDp).coerceAtLeast(65f)
 
         // 计算时间轴窗口（手机 5 小时当前时间相邻窗口；平板 10~12 小时完整窗口）
@@ -683,11 +685,12 @@ object CalendarWidgetComponents {
                 }
             }
 
-            // 4. 底部时段控制条：▲ 更早(N) | 13:00-18:00（点击复原） | 更晚(N) ▼
+            // 4. 底部大触控时段控制条：▲ 更早(N) | 08:00-20:00（点按复原） | 更晚(N) ▼
+            val footH = if (isCompact) 22.dp else 24.dp
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .padding(top = 1.5.dp),
+                    .padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val earlierText = if (earlierCount > 0) "▲ $earlierCount" else "▲"
@@ -696,9 +699,10 @@ object CalendarWidgetComponents {
 
                 Box(
                     modifier = GlanceModifier
-                        .background(if (earlierCount > 0) theme.highlight.copy(alpha = 0.22f) else theme.cardBg)
-                        .cornerRadius(3.dp)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .width(44.dp)
+                        .height(footH)
+                        .background(if (earlierCount > 0) theme.highlight.copy(alpha = 0.25f) else theme.cardBg)
+                        .cornerRadius(5.dp)
                         .clickable(
                             actionRunCallback<CalendarWidgetAction>(
                                 actionParametersOf(
@@ -706,13 +710,14 @@ object CalendarWidgetComponents {
                                     CalendarWidgetAction.widgetKindKey to widgetKind
                                 )
                             )
-                        )
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = earlierText,
                         style = TextStyle(
-                            color = ColorProvider(if (earlierCount > 0) theme.highlight else theme.subText),
-                            fontSize = 7.sp,
+                            color = ColorProvider(if (earlierCount > 0) theme.highlight else theme.headerText),
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1
@@ -722,6 +727,7 @@ object CalendarWidgetComponents {
                 Box(
                     modifier = GlanceModifier
                         .defaultWeight()
+                        .height(footH)
                         .clickable(
                             actionRunCallback<CalendarWidgetAction>(
                                 actionParametersOf(
@@ -736,8 +742,8 @@ object CalendarWidgetComponents {
                         text = rangeLabel,
                         style = TextStyle(
                             color = ColorProvider(if (hourShift != 0) theme.accent else theme.subText),
-                            fontSize = 7.sp,
-                            fontWeight = if (hourShift != 0) FontWeight.Bold else FontWeight.Normal
+                            fontSize = 8.5.sp,
+                            fontWeight = if (hourShift != 0) FontWeight.Bold else FontWeight.Medium
                         ),
                         maxLines = 1
                     )
@@ -745,9 +751,10 @@ object CalendarWidgetComponents {
 
                 Box(
                     modifier = GlanceModifier
-                        .background(if (laterCount > 0) theme.highlight.copy(alpha = 0.22f) else theme.cardBg)
-                        .cornerRadius(3.dp)
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                        .width(44.dp)
+                        .height(footH)
+                        .background(if (laterCount > 0) theme.highlight.copy(alpha = 0.25f) else theme.cardBg)
+                        .cornerRadius(5.dp)
                         .clickable(
                             actionRunCallback<CalendarWidgetAction>(
                                 actionParametersOf(
@@ -755,13 +762,14 @@ object CalendarWidgetComponents {
                                     CalendarWidgetAction.widgetKindKey to widgetKind
                                 )
                             )
-                        )
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = laterText,
                         style = TextStyle(
-                            color = ColorProvider(if (laterCount > 0) theme.highlight else theme.subText),
-                            fontSize = 7.sp,
+                            color = ColorProvider(if (laterCount > 0) theme.highlight else theme.headerText),
+                            fontSize = 9.5.sp,
                             fontWeight = FontWeight.Bold
                         ),
                         maxLines = 1

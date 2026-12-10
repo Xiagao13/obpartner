@@ -76,7 +76,7 @@ class CalendarWidget2x2 : GlanceAppWidget() {
 
             val multiLabel = "${dayCount}日"
             val outerInset = if (isLargeHeight) 16f else 12f
-            val headerReserve = if (isLargeHeight) 20f else 18f
+            val headerReserve = if (isLargeHeight) 30f else 26f
             val bodyHeightDp = (size.height.value - outerInset - headerReserve).coerceAtLeast(95f)
 
             WidgetGlassShell(
@@ -143,19 +143,27 @@ class CalendarWidget2x2 : GlanceAppWidget() {
                                 maxLines = 1,
                                 modifier = GlanceModifier.defaultWeight().clickable(actionStartActivity(openAppIntent))
                             )
-                            Text(
-                                text = "返回月历 ✕",
-                                style = TextStyle(color = ColorProvider(theme.accent), fontSize = 8.sp, fontWeight = FontWeight.Bold),
-                                modifier = GlanceModifier.clickable(
-                                    actionRunCallback<CalendarWidgetAction>(
-                                        actionParametersOf(
-                                            CalendarWidgetAction.actionKey to "select_day",
-                                            CalendarWidgetAction.dateTsKey to 0L,
-                                            CalendarWidgetAction.widgetKindKey to "2x2"
+                            Box(
+                                modifier = GlanceModifier
+                                    .background(theme.cardBg)
+                                    .cornerRadius(5.dp)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .clickable(
+                                        actionRunCallback<CalendarWidgetAction>(
+                                            actionParametersOf(
+                                                CalendarWidgetAction.actionKey to "select_day",
+                                                CalendarWidgetAction.dateTsKey to 0L,
+                                                CalendarWidgetAction.widgetKindKey to "2x2"
+                                            )
                                         )
                                     )
+                            ) {
+                                Text(
+                                    text = "返回月历 ✕",
+                                    style = TextStyle(color = ColorProvider(theme.accent), fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
+                                    maxLines = 1
                                 )
-                            )
+                            }
                         }
                         CalendarWidgetComponents.DayTimelineList(
                             events = rawState.selectedDayEvents,
@@ -288,7 +296,7 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                 }
             }
 
-            val bodyHeightDp = (size.height.value - (if (isLargeHeight) 16f else 12f) - 24f).coerceAtLeast(95f)
+            val bodyHeightDp = (size.height.value - (if (isLargeHeight) 16f else 12f) - 30f).coerceAtLeast(95f)
 
             WidgetGlassShell(
                 theme = theme,

@@ -345,13 +345,19 @@ object CalendarWidgetComponents {
         storageManager: StorageManager,
         settings: AppSettings,
         colorMap: Map<String, String>,
-        showLunar: Boolean = false
+        showLunar: Boolean = false,
+        isNarrowWidth: Boolean = false
     ) {
         val dayFmt = SimpleDateFormat("d", Locale.getDefault())
         val weekFmt = SimpleDateFormat("E", Locale.CHINESE)
         val isDark = theme.isDark
-        val isCompact = !isLargeHeight || dates.size >= 7
-        val axisWidth = if (isCompact) 18.dp else 22.dp
+        val isCompact = !isLargeHeight || isNarrowWidth || dates.size >= 7
+        val axisWidth = when {
+            isNarrowWidth -> 13.dp
+            dates.size >= 7 && !isLargeHeight -> 15.dp
+            isCompact -> 16.dp
+            else -> 20.dp
+        }
 
         val allDayByDate = dates.map { d -> state.eventsOn(d).filter { it.isAllDay } }
         val timedByDate = dates.map { d -> state.eventsOn(d).filter { !it.isAllDay } }
@@ -535,12 +541,12 @@ object CalendarWidgetComponents {
                     .fillMaxWidth()
                     .defaultWeight()
             ) {
-                // 左侧极简小时刻度列
+                // 左侧极简小时刻度列（窄屏极限瘦身至 13dp，把横向空间让给日程列）
                 Column(
                     modifier = GlanceModifier
                         .width(axisWidth)
                         .fillMaxHeight()
-                        .padding(end = 2.dp)
+                        .padding(end = if (isNarrowWidth) 1.dp else 2.dp)
                 ) {
                     hourChunks.forEach { chunk ->
                         Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
@@ -552,10 +558,10 @@ object CalendarWidgetComponents {
                                     contentAlignment = Alignment.TopEnd
                                 ) {
                                     Text(
-                                        text = String.format(Locale.getDefault(), "%02d", h),
+                                        text = if (isNarrowWidth) h.toString() else String.format(Locale.getDefault(), "%02d", h),
                                         style = TextStyle(
                                             color = ColorProvider(theme.subText.copy(alpha = 0.65f)),
-                                            fontSize = if (isCompact) 6.5.sp else 7.sp
+                                            fontSize = if (isNarrowWidth) 6.sp else if (isCompact) 6.5.sp else 7.sp
                                         ),
                                         maxLines = 1
                                     )
@@ -644,14 +650,14 @@ object CalendarWidgetComponents {
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
                                         .height(blockHeightDp.dp)
-                                        .padding(start = 1.5.dp, end = 1.dp, top = 0.5.dp, bottom = 0.5.dp)
+                                        .padding(start = if (isNarrowWidth) 1.dp else 1.5.dp, end = if (isNarrowWidth) 0.5.dp else 1.dp, top = 0.5.dp, bottom = 0.5.dp)
                                         .background(cardTint)
                                         .cornerRadius(4.5.dp)
                                         .clickable(actionStartActivity(openIntent))
                                 ) {
                                     Box(
                                         modifier = GlanceModifier
-                                            .width(2.5.dp)
+                                            .width(if (isNarrowWidth) 2.dp else 2.5.dp)
                                             .fillMaxHeight()
                                             .background(borderColor)
                                             .cornerRadius(1.5.dp)
@@ -660,7 +666,7 @@ object CalendarWidgetComponents {
                                         modifier = GlanceModifier
                                             .defaultWeight()
                                             .fillMaxHeight()
-                                            .padding(horizontal = 2.5.dp, vertical = 1.dp)
+                                            .padding(horizontal = if (isNarrowWidth) 1.5.dp else 2.5.dp, vertical = 1.dp)
                                     ) {
                                         val showTwoLines = blockHeightDp >= 21f && formatted.primaryContent.isNotBlank()
                                         if (showTwoLines) {
@@ -735,6 +741,7 @@ object CalendarWidgetComponents {
 
             // 4. 底部极简大触控时段条：⌃ 更早(N) | 08:00 – 20:00（点按复原） | 更晚(N) ⌄
             val footH = if (isCompact) 22.dp else 24.dp
+            val sideBtnW = if (isNarrowWidth) 34.dp else 44.dp
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
@@ -743,11 +750,15 @@ object CalendarWidgetComponents {
             ) {
                 val earlierText = if (earlierCount > 0) "⌃ $earlierCount" else "⌃"
                 val laterText = if (laterCount > 0) "$laterCount ⌄" else "⌄"
-                val rangeLabel = String.format(Locale.getDefault(), "%02d:00 – %02d:00", startHour, endHour)
+                val rangeLabel = if (isNarrowWidth) {
+                    String.format(Locale.getDefault(), "%02d–%02d时", startHour, endHour)
+                } else {
+                    String.format(Locale.getDefault(), "%02d:00 – %02d:00", startHour, endHour)
+                }
 
                 Box(
                     modifier = GlanceModifier
-                        .width(44.dp)
+                        .width(sideBtnW)
                         .height(footH)
                         .background(if (earlierCount > 0) theme.highlight.copy(alpha = 0.22f) else theme.pillBg)
                         .cornerRadius(6.dp)
@@ -799,7 +810,7 @@ object CalendarWidgetComponents {
 
                 Box(
                     modifier = GlanceModifier
-                        .width(44.dp)
+                        .width(sideBtnW)
                         .height(footH)
                         .background(if (laterCount > 0) theme.highlight.copy(alpha = 0.22f) else theme.pillBg)
                         .cornerRadius(6.dp)

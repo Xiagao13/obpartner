@@ -77,14 +77,15 @@ class CalendarWidget2x2 : GlanceAppWidget() {
             }
 
             val multiLabel = "${dayCount}日"
-            val outerInset = if (isLargeHeight) 16f else 12f
+            val useTightPad = !isTabletWidth || !isLargeHeight
+            val outerInset = if (useTightPad) 12f else 16f
             val headerReserve = if (isLargeHeight) 30f else 26f
             val bodyHeightDp = (size.height.value - outerInset - headerReserve).coerceAtLeast(95f)
 
             WidgetGlassShell(
                 theme = theme,
-                compactPadding = isLargeHeight,
-                tightPadding = !isLargeHeight
+                compactPadding = !useTightPad,
+                tightPadding = useTightPad
             ) {
                 // 极简顶栏：◀ 日期(点按回今天) ▶  +  3日/5日 | 月
                 Row(
@@ -256,7 +257,8 @@ class CalendarWidget2x2 : GlanceAppWidget() {
                         storageManager = storageManager,
                         settings = settings,
                         colorMap = colorMap,
-                        showLunar = isLargeHeight && isTabletWidth
+                        showLunar = isLargeHeight && isTabletWidth,
+                        isNarrowWidth = !isTabletWidth
                     )
                 }
             }

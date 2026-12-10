@@ -353,10 +353,10 @@ object CalendarWidgetComponents {
         val isDark = theme.isDark
         val isCompact = !isLargeHeight || isNarrowWidth || dates.size >= 7
         val axisWidth = when {
-            isNarrowWidth -> 13.dp
-            dates.size >= 7 && !isLargeHeight -> 15.dp
-            isCompact -> 16.dp
-            else -> 20.dp
+            isNarrowWidth -> 10.dp
+            dates.size >= 7 && !isLargeHeight -> 11.dp
+            isCompact -> 12.dp
+            else -> 15.dp
         }
 
         val allDayByDate = dates.map { d -> state.eventsOn(d).filter { it.isAllDay } }
@@ -541,12 +541,12 @@ object CalendarWidgetComponents {
                     .fillMaxWidth()
                     .defaultWeight()
             ) {
-                // 左侧极简小时刻度列（窄屏极限瘦身至 13dp，把横向空间让给日程列）
+                // 左侧极简小时刻度列（全尺寸极致瘦身，窄屏压缩至 10dp）
                 Column(
                     modifier = GlanceModifier
                         .width(axisWidth)
                         .fillMaxHeight()
-                        .padding(end = if (isNarrowWidth) 1.dp else 2.dp)
+                        .padding(end = if (isNarrowWidth) 0.5.dp else 1.5.dp)
                 ) {
                     hourChunks.forEach { chunk ->
                         Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
@@ -558,10 +558,10 @@ object CalendarWidgetComponents {
                                     contentAlignment = Alignment.TopEnd
                                 ) {
                                     Text(
-                                        text = if (isNarrowWidth) h.toString() else String.format(Locale.getDefault(), "%02d", h),
+                                        text = h.toString(),
                                         style = TextStyle(
                                             color = ColorProvider(theme.subText.copy(alpha = 0.65f)),
-                                            fontSize = if (isNarrowWidth) 6.sp else if (isCompact) 6.5.sp else 7.sp
+                                            fontSize = if (isNarrowWidth) 5.5.sp else if (isCompact) 6.sp else 6.5.sp
                                         ),
                                         maxLines = 1
                                     )

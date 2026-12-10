@@ -3,6 +3,7 @@ package com.obpartner.app.ui.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +49,8 @@ fun DayViewScreen(
 ) {
     val context = LocalContext.current
     val storageManager = remember { StorageManager(context) }
+    val isDark = isSystemInDarkTheme()
+    val colorMap = remember(events) { storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap() }
 
     var currentDate by remember { mutableStateOf(Date()) }
     val verticalScrollState = rememberScrollState()
@@ -157,9 +160,9 @@ fun DayViewScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     allDayEvents.forEach { ev ->
-                        val bgColor = ColorUtils.stringToColor(ev.colorValue, isDark = true, mode = "bg")
-                        val borderColor = ColorUtils.stringToColor(ev.colorValue, isDark = true, mode = "border")
-                        val textColor = ColorUtils.stringToColor(ev.colorValue, isDark = true, mode = "text")
+                        val bgColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
+                        val borderColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                        val textColor = ColorUtils.stringToColor(ev.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
                         val displayTitle = if (ev.displayText.isNotBlank()) ev.displayText else ev.title
 
                         Box(
@@ -169,10 +172,7 @@ fun DayViewScreen(
                                 .clip(RoundedCornerShape(4.dp))
                                 .background(bgColor)
                                 .border(1.dp, borderColor, RoundedCornerShape(4.dp))
-                                .clickable {
-                                    storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath).let { context.startActivity(it) }
-                                    onEventClick(ev)
-                                }
+                                .clickable { onEventClick(ev) }
                                 .padding(6.dp)
                         ) {
                             Text(text = displayTitle, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -259,10 +259,12 @@ fun DayViewScreen(
                         val itemWidth = colWidth / overlapCount
                         val xOffset = itemWidth * overlapIndex
 
-                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "bg")
-                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "border")
-                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "text")
+                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
+                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
                         val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
+                        val showExtra = (event.extraData["_show_content"]?.toString()?.toBooleanStrictOrNull() ?: settings.showContent)
+                        val customFields = event.extraData["_display_fields"]?.toString()?.takeIf { it.isNotBlank() } ?: settings.displayFields
 
                         Box(
                             modifier = Modifier
@@ -273,10 +275,7 @@ fun DayViewScreen(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(bgColor)
                                 .border(1.dp, borderColor, RoundedCornerShape(6.dp))
-                                .clickable {
-                                    storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath).let { context.startActivity(it) }
-                                    onEventClick(event)
-                                }
+                                .clickable { onEventClick(event) }
                                 .padding(6.dp)
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
@@ -290,20 +289,19 @@ fun DayViewScreen(
                                 )
                                 Text(
                                     text = "${CalendarUtils.formatTime(Date(event.start))} - ${CalendarUtils.formatTime(Date(event.end))}",
-                                    color = Color.White.copy(alpha = 0.85f),
+                                    color = textColor.copy(alpha = 0.85f),
                                     fontSize = 10.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                // Freepace 扩展内容与属性字段展示
-                                if (settings.showContent && itemHeight >= 55.dp) {
-                                    val fieldKeys = settings.displayFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                if (showExtra && itemHeight >= 55.dp) {
+                                    val fieldKeys = customFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                                     for (fKey in fieldKeys) {
                                         val fVal = event.extraData[fKey]?.toString()
                                         if (!fVal.isNullOrBlank() && fVal != displayTitle) {
                                             Text(
                                                 text = "$fKey: $fVal",
-                                                color = Color.White.copy(alpha = 0.8f),
+                                                color = textColor.copy(alpha = 0.78f),
                                                 fontSize = 9.5.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis

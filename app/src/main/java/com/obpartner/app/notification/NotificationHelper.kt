@@ -8,13 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import com.obpartner.app.R
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.CalendarEvent
 
 /**
  * 系统通知与精准闹钟调度辅助类
- * System Notification and Exact Alarm Scheduling Helper
+ * - 使用 event.id.hashCode() 避免同篇笔记多日程互相覆盖
+ * - 支持 Bridge v1.1 的 notifications.enabled / advanceMinutes 与源级 notify 开关
  */
 class NotificationHelper(private val context: Context) {
 
@@ -22,6 +22,7 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_EVENTS_ID = "obpartner_calendar_events"
         const val CHANNEL_EVENTS_NAME = "日程提醒 (Calendar Events)"
         const val ACTION_TRIGGER_ALARM = "com.obpartner.app.ACTION_TRIGGER_EVENT_ALARM"
+        const val EXTRA_EVENT_ID = "extra_event_id"
         const val EXTRA_EVENT_TITLE = "extra_event_title"
         const val EXTRA_EVENT_PATH = "extra_event_path"
         const val EXTRA_EVENT_TIME = "extra_event_time"
@@ -51,17 +52,16 @@ class NotificationHelper(private val context: Context) {
         }
     }
 
-    /**
-     * 为日程设定系统级精准闹钟提醒
-     * Schedule an exact alarm for a calendar event
-     */
-    fun scheduleEventAlarm(event: CalendarEvent) {
-        // 若时间已过，无需安排闹钟 / Don't schedule if time is in the past
-        if (event.start <= System.currentTimeMillis()) return
+    fun scheduleEventAlarm(event: CalendarEvent, advanceMinutes: Int = 0) {
+        if (event.extraData["_notify"]?.toString()?.equals("false", ignoreCase = true) == true) return
+        val triggerAt = event.start - advanceMinutes.coerceAtLeast(0) * 60_000L
+        if (triggerAt <= System.currentTimeMillis()) return
 
+        val reqCode = event.id.hashCode()
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             action = ACTION_TRIGGER_ALARM
-            putExtra(EXTRA_EVENT_TITLE, event.title)
+            putExtra(EXTRA_EVENT_ID, event.id)
+            putExtra(EXTRA_EVENT_TITLE, event.displayText.ifBlank { event.title })
             putExtra(EXTRA_EVENT_PATH, event.path)
             putExtra(EXTRA_EVENT_TIME, event.start)
             putExtra(EXTRA_EVENT_VAULT_REL_PATH, event.vaultRelativePath)
@@ -69,36 +69,24 @@ class NotificationHelper(private val context: Context) {
 
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            event.path.hashCode(),
+            reqCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                alarmManager.setExactAndAllowWhileIdle(
-                    AlarmManager.RTC_WAKEUP,
-                    event.start,
-                    pendingIntent
-                )
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
             } else {
-                alarmManager.setExact(
-                    AlarmManager.RTC_WAKEUP,
-                    event.start,
-                    pendingIntent
-                )
+                alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
             }
         } catch (_: SecurityException) {
-            // Android 12+ 若缺少精准闹钟权限，做降级处理
-            alarmManager.set(AlarmManager.RTC_WAKEUP, event.start, pendingIntent)
+            alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent)
         }
     }
 
-    /**
-     * 弹出日程到达的系统通知（附带点击直接打开 Obsidian 的快捷动作）
-     * Show notification with action to open directly in Obsidian
-     */
     fun showEventNotification(
+        eventId: String,
         title: String,
         filePath: String,
         timeMillis: Long,
@@ -106,16 +94,17 @@ class NotificationHelper(private val context: Context) {
     ) {
         val storageManager = StorageManager(context)
         val openIntent = storageManager.createOpenObsidianIntent(filePath, vaultRelativePath)
+        val notifyId = eventId.ifBlank { filePath }.hashCode()
         val contentPendingIntent = PendingIntent.getActivity(
             context,
-            filePath.hashCode(),
+            notifyId,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_EVENTS_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("日程开始: $title")
+            .setContentTitle("日程提醒: $title")
             .setContentText("点击将在 Obsidian 中直接打开该笔记")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -127,6 +116,6 @@ class NotificationHelper(private val context: Context) {
             )
             .build()
 
-        notificationManager.notify(filePath.hashCode(), notification)
+        notificationManager.notify(notifyId, notification)
     }
 }

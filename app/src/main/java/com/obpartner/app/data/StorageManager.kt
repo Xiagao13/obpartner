@@ -5,14 +5,23 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
+import androidx.glance.appwidget.updateAll
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.model.AppSettings
+import com.obpartner.app.model.BridgeConfig
+import com.obpartner.app.model.BridgeSource
 import com.obpartner.app.model.CalendarEvent
 import com.obpartner.app.model.HabitItem
+import com.obpartner.app.model.HabitSchema
 import com.obpartner.app.model.TaskItem
+import com.obpartner.app.model.TaskSchema
 import com.obpartner.app.parser.FrontmatterScanner
 import com.obpartner.app.parser.MarkdownEventScanner
 import com.obpartner.app.parser.MarkdownTaskScanner
+import com.obpartner.app.parser.MarkdownWriter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -20,14 +29,10 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Calendar
 import java.util.Date
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import androidx.glance.appwidget.updateAll
 
 /**
- * 本地存储与 Obsidian 联动管理器
- * Storage and Obsidian Interoperability Manager
+ * 本地存储与 Obsidian 插件 Bridge v1.1 联动管理器
+ * Storage and Obsidian Bridge v1.1 Interoperability Manager
  */
 class StorageManager(private val context: Context) {
 
@@ -37,9 +42,11 @@ class StorageManager(private val context: Context) {
     data class FileCacheEntry(
         val lastModified: Long,
         val fileSize: Long,
+        val sourceSignature: String,
         val events: List<CalendarEvent>,
         val tasks: List<TaskItem>,
-        val habits: List<HabitItem>
+        val habits: List<HabitItem>,
+        val habitRecord: Pair<String, String>? = null
     )
 
     companion object {
@@ -50,16 +57,18 @@ class StorageManager(private val context: Context) {
         @Volatile
         var cachedHabits: List<HabitItem>? = null
         @Volatile
+        var cachedBridgeConfig: BridgeConfig? = null
+        @Volatile
         var lastScanTimestamp: Long = 0L
-        private const val CACHE_VALIDITY_MS = 5 * 60 * 1000L // 5分钟内存缓存 / 5 minutes cache validity
+        private const val CACHE_VALIDITY_MS = 5 * 60 * 1000L
 
-        // 增量文件解析缓存 (记录文件最后修改时间与解析结果，未修改文件 0 耗时跳过)
         val fileCache = java.util.concurrent.ConcurrentHashMap<String, FileCacheEntry>()
 
         fun invalidateCache() {
             cachedEvents = null
             cachedTasks = null
             cachedHabits = null
+            cachedBridgeConfig = null
             lastScanTimestamp = 0L
             fileCache.clear()
         }
@@ -80,13 +89,74 @@ class StorageManager(private val context: Context) {
         private set
 
     /**
-     * 将解析出的日程与待办快照持久化到磁盘，保障桌面微件冷启动毫秒级渲染
-     * Save parsed events & tasks snapshot to disk cache for millisecond widget cold start
+     * 获取当前生效的 Bridge v1.1 契约配置 (内存优先 -> 磁盘缓存)
+     */
+    fun getActiveBridgeConfig(): BridgeConfig? {
+        cachedBridgeConfig?.let { return it }
+        val raw = prefs.getString("bridge_config_json", null) ?: return null
+        val parsed = BridgeConfig.parse(raw)
+        if (parsed != null) {
+            cachedBridgeConfig = parsed
+        }
+        return parsed
+    }
+
+    /**
+     * 从 Vault 根目录读取 `.obsidian/obpartner-bridge.json` (兼容本地路径与 SAF)
+     */
+    fun loadBridgeConfigFromVault(vaultRoot: String): BridgeConfig? {
+        if (vaultRoot.isBlank()) return null
+        val jsonText = try {
+            if (vaultRoot.startsWith("content://")) {
+                val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(vaultRoot))
+                val obsidianDir = rootDoc?.findFile(".obsidian")
+                val bridgeDoc = obsidianDir?.findFile(BridgeConfig.BRIDGE_FILE_NAME)
+                if (bridgeDoc != null && bridgeDoc.isFile) {
+                    context.contentResolver.openInputStream(bridgeDoc.uri)?.use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    }
+                } else null
+            } else {
+                val bridgeFile = File(File(vaultRoot, ".obsidian"), BridgeConfig.BRIDGE_FILE_NAME)
+                if (bridgeFile.exists() && bridgeFile.isFile && bridgeFile.canRead()) {
+                    bridgeFile.readText(Charsets.UTF_8)
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+
+        if (jsonText.isNullOrBlank()) {
+            cachedBridgeConfig = null
+            prefs.edit().remove("bridge_config_json").apply()
+            return null
+        }
+
+        val parsed = BridgeConfig.parse(jsonText)
+        if (parsed != null) {
+            cachedBridgeConfig = parsed
+            prefs.edit().putString("bridge_config_json", jsonText).apply()
+        }
+        return parsed
+    }
+
+    /**
+     * 将解析出的日程与待办快照持久化到磁盘。
+     * 按时间窗口（近 14 天至未来 90 天）优先保留，彻底修复旧版 `take(300)` 截断今天与未来日程的 Bug。
      */
     fun saveDiskSnapshot(events: List<CalendarEvent>, tasks: List<TaskItem>? = null) {
         try {
+            val now = System.currentTimeMillis()
+            val windowStart = now - 14L * 24 * 3600 * 1000L
+            val windowEnd = now + 90L * 24 * 3600 * 1000L
+
+            val priorityEvents = events.filter { it.end >= windowStart && it.start <= windowEnd }
+            val otherEvents = events.filter { it.end < windowStart || it.start > windowEnd }
+                .sortedBy { kotlin.math.abs(it.start - now) }
+            val snapshotEvents = (priorityEvents + otherEvents).take(400).sortedBy { it.start }
+
             val arr = JSONArray()
-            for (ev in events.take(300)) {
+            for (ev in snapshotEvents) {
                 val obj = JSONObject().apply {
                     put("id", ev.id)
                     put("title", ev.title)
@@ -112,14 +182,21 @@ class StorageManager(private val context: Context) {
 
             val tasksToSave = tasks ?: cachedTasks
             if (tasksToSave != null) {
+                val sortedTasks = tasksToSave.sortedWith(
+                    compareBy<TaskItem> { it.isCompleted }
+                        .thenByDescending { it.isOverdue }
+                        .thenBy { it.explicitEnd ?: Long.MAX_VALUE }
+                ).take(300)
                 val tArr = JSONArray()
-                for (t in tasksToSave.take(300)) {
+                for (t in sortedTasks) {
                     val tObj = JSONObject().apply {
                         put("id", t.id)
                         put("name", t.name)
                         put("path", t.path)
+                        put("type", t.type)
                         put("status", t.status)
                         put("priority", t.priority)
+                        put("isOverdue", t.isOverdue)
                         if (t.explicitStart != null) put("explicitStart", t.explicitStart)
                         if (t.explicitEnd != null) put("explicitEnd", t.explicitEnd)
                         put("vaultRelativePath", t.vaultRelativePath)
@@ -128,14 +205,10 @@ class StorageManager(private val context: Context) {
                 }
                 editor.putString("disk_cache_tasks", tArr.toString())
             }
-            editor.commit()
+            editor.apply()
         } catch (_: Exception) {}
     }
 
-    /**
-     * 从磁盘快照读取持久化日程缓存
-     * Load persisted events snapshot from disk
-     */
     private fun loadDiskSnapshot(): List<CalendarEvent> {
         try {
             val raw = prefs.getString("disk_cache_events", null) ?: return emptyList()
@@ -174,26 +247,35 @@ class StorageManager(private val context: Context) {
         }
     }
 
-    /**
-     * 从磁盘快照读取持久化任务缓存
-     * Load persisted tasks snapshot from disk
-     */
     private fun loadDiskTasksSnapshot(): List<TaskItem> {
         try {
             val raw = prefs.getString("disk_cache_tasks", null) ?: return emptyList()
             val arr = JSONArray(raw)
             val list = mutableListOf<TaskItem>()
+            val todayCal = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            val todayMidnight = todayCal.timeInMillis
+
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
+                val status = obj.optString("status", "Todo")
+                val explicitEnd = if (obj.has("explicitEnd")) obj.optLong("explicitEnd") else null
+                val isOverdue = explicitEnd != null && explicitEnd < todayMidnight && !status.equals("Done", ignoreCase = true)
                 list.add(
                     TaskItem(
                         id = obj.optString("id"),
                         name = obj.optString("name", obj.optString("title", "")),
                         path = obj.optString("path"),
-                        status = obj.optString("status", "Todo"),
+                        type = obj.optString("type", "Task"),
+                        status = status,
                         priority = obj.optString("priority", "P2"),
                         explicitStart = if (obj.has("explicitStart")) obj.optLong("explicitStart") else null,
-                        explicitEnd = if (obj.has("explicitEnd")) obj.optLong("explicitEnd") else null,
+                        explicitEnd = explicitEnd,
+                        isOverdue = isOverdue,
                         vaultRelativePath = obj.optString("vaultRelativePath", "")
                     )
                 )
@@ -204,15 +286,8 @@ class StorageManager(private val context: Context) {
         }
     }
 
-    /**
-     * 极速获取日程缓存数据（微秒级），供桌面微件首帧直接渲染，绝不阻塞主线程
-     * Fast retrieve cached events (<1ms), for immediate widget rendering
-     */
     fun getCachedVaultFast(): List<CalendarEvent> {
-        val mem = cachedEvents
-        if (mem != null) {
-            return mem
-        }
+        cachedEvents?.let { return it }
         val disk = loadDiskSnapshot()
         if (disk.isNotEmpty()) {
             cachedEvents = disk
@@ -221,15 +296,8 @@ class StorageManager(private val context: Context) {
         return emptyList()
     }
 
-    /**
-     * 极速获取任务缓存数据（微秒级），供桌面微件首帧直接渲染，绝不阻塞主线程
-     * Fast retrieve cached tasks (<1ms), for immediate widget rendering
-     */
     fun getCachedTasksFast(): List<TaskItem> {
-        val mem = cachedTasks
-        if (mem != null) {
-            return mem
-        }
+        cachedTasks?.let { return it }
         val disk = loadDiskTasksSnapshot()
         if (disk.isNotEmpty()) {
             cachedTasks = disk
@@ -239,30 +307,84 @@ class StorageManager(private val context: Context) {
     }
 
     /**
-     * 快速增量更新单项任务状态 (仅耗时毫秒级，修改目标文件、更新内存与磁盘快照并刷新微件，绝不重扫全库)
-     * Fast In-Place Task Status Update
+     * 快速增量更新单项任务状态 (兼容本地 File 与 SAF URI，按 Protocol v1.1 联动维护 progress/completed_date/work_log)
      */
     fun updateSingleTaskStatus(taskPath: String, newStatus: String): Boolean {
-        val file = File(taskPath)
-        val success = if (file.exists()) {
-            com.obpartner.app.parser.MarkdownWriter.updateTaskStatus(file, newStatus)
-        } else false
+        val bridge = getActiveBridgeConfig()
+        val taskSchema = bridge?.schema?.task ?: TaskSchema()
+        val todayStr = CalendarUtils.formatDate(Date())
+
+        val success = MarkdownWriter.updateTaskStatus(
+            context = context,
+            pathOrUri = taskPath,
+            newStatus = newStatus,
+            todayStr = todayStr,
+            schema = taskSchema
+        )
 
         if (success) {
-            val currentTasks = cachedTasks ?: emptyList()
+            val currentTasks = cachedTasks ?: loadDiskTasksSnapshot()
             val updatedTasks = currentTasks.map {
-                if (it.path == taskPath) it.copy(status = newStatus) else it
+                if (it.path == taskPath) {
+                    val isDone = taskSchema.isDoneStatus(newStatus)
+                    it.copy(
+                        status = if (isDone) "Done" else newStatus,
+                        isOverdue = if (isDone) false else it.isOverdue
+                    )
+                } else it
             }
             cachedTasks = updatedTasks
             fileCache.remove(taskPath)
-            saveDiskSnapshot(cachedEvents ?: emptyList(), updatedTasks)
+            saveDiskSnapshot(cachedEvents ?: loadDiskSnapshot(), updatedTasks)
             notifyTasksWidgetsUpdate()
         }
         return success
     }
 
+    /**
+     * 习惯打卡 / 取消打卡 (按 Protocol v1.1 `record_note` 或 `work_log` 模式执行，兼容本地与 SAF)
+     */
+    fun toggleHabitCheckIn(habit: HabitItem, todayStr: String): Boolean {
+        val bridge = getActiveBridgeConfig()
+        val habitSchema = bridge?.schema?.habit ?: HabitSchema()
+        val settings = getSettings()
+        val checkIn = !habit.isDoneToday
+
+        val success = MarkdownWriter.toggleHabitCheckIn(
+            context = context,
+            habitPathOrUri = habit.path,
+            habitName = habit.name,
+            todayStr = todayStr,
+            checkIn = checkIn,
+            schema = habitSchema,
+            vaultRoot = settings.getEffectiveVaultPath(),
+            habitRelativePath = habit.vaultRelativePath
+        )
+
+        if (success) {
+            val currentHabits = cachedHabits ?: emptyList()
+            val updatedHabits = currentHabits.map { item ->
+                if (item.path == habit.path) {
+                    val nextHistory = if (checkIn) {
+                        (item.history + todayStr).distinct().sorted()
+                    } else {
+                        item.history.filter { it != todayStr }
+                    }
+                    item.copy(
+                        isDoneToday = checkIn,
+                        history = nextHistory,
+                        streak = MarkdownTaskScanner.calculateStreak(nextHistory, todayStr)
+                    )
+                } else item
+            }
+            cachedHabits = updatedHabits
+            fileCache.remove(habit.path)
+        }
+        return success
+    }
+
     fun notifyTasksWidgetsUpdate() {
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+        CoroutineScope(Dispatchers.Main).launch {
             try { com.obpartner.app.widget.TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
             try { com.obpartner.app.widget.TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
             try { com.obpartner.app.widget.TodayTasksWidget().updateAll(context) } catch (_: Exception) {}
@@ -271,6 +393,43 @@ class StorageManager(private val context: Context) {
     }
 
     fun getSettings(): AppSettings {
+        val raw = AppSettings(
+            obsidianVaultName = prefs.getString("obsidian_vault", "") ?: "",
+            vaultPath = prefs.getString("vault_path", "") ?: "",
+            dataFolders = prefs.getString("data_folders", "") ?: "",
+            folderPath = prefs.getString("folder_path", "") ?: "",
+            weekStartsOn = prefs.getString("week_starts_on", "monday") ?: "monday",
+            defaultStartHour = prefs.getInt("default_start_hour", 8),
+            startTimeProp = prefs.getString("start_time_prop", "start_time") ?: "start_time",
+            endTimeProp = prefs.getString("end_time_prop", "end_time") ?: "end_time",
+            taskStartKey = prefs.getString("task_start_key", "start_date") ?: "start_date",
+            taskEndKey = prefs.getString("task_end_key", "due_date") ?: "due_date",
+            colorGroupProp = prefs.getString("color_group_prop", "student") ?: "student",
+            displayProp = prefs.getString("display_prop", "") ?: "",
+            displayFields = prefs.getString("display_fields", "student, 上课位置, 计价") ?: "student, 上课位置, 计价",
+            showContent = prefs.getBoolean("show_content", true),
+            widgetTheme = prefs.getString("widget_theme", "glass") ?: "glass"
+        )
+
+        // 若存在 Bridge v1.1 配置，自动合并协议项，同时保留手机端本地路径与微件主题
+        val bridge = getActiveBridgeConfig() ?: return raw
+        val primaryCalSource = bridge.sources.firstOrNull { it.supportsCalendar() }
+        return raw.copy(
+            obsidianVaultName = bridge.vaultName.ifBlank { raw.obsidianVaultName },
+            weekStartsOn = bridge.ui.weekStartsOn.ifBlank { raw.weekStartsOn },
+            defaultStartHour = bridge.ui.defaultStartHour,
+            startTimeProp = bridge.schema.calendar.startTimeProp.ifBlank { raw.startTimeProp },
+            endTimeProp = bridge.schema.calendar.endTimeProp.ifBlank { raw.endTimeProp },
+            taskStartKey = bridge.schema.task.startDateProp.ifBlank { raw.taskStartKey },
+            taskEndKey = bridge.schema.task.dueDateProp.ifBlank { raw.taskEndKey },
+            colorGroupProp = primaryCalSource?.colorGroupProp?.ifBlank { raw.colorGroupProp } ?: raw.colorGroupProp,
+            displayProp = primaryCalSource?.displayProp?.ifBlank { raw.displayProp } ?: raw.displayProp,
+            displayFields = primaryCalSource?.displayFields?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: raw.displayFields,
+            showContent = primaryCalSource?.showContent ?: raw.showContent
+        )
+    }
+
+    fun getRawLocalSettings(): AppSettings {
         return AppSettings(
             obsidianVaultName = prefs.getString("obsidian_vault", "") ?: "",
             vaultPath = prefs.getString("vault_path", "") ?: "",
@@ -312,10 +471,6 @@ class StorageManager(private val context: Context) {
         invalidateCache()
     }
 
-    /**
-     * 获取缓存的日程与待办数据
-     * Get cached vault data
-     */
     fun getCachedVault(forceRefresh: Boolean = false): Triple<List<CalendarEvent>, List<TaskItem>, List<HabitItem>> {
         val now = System.currentTimeMillis()
         val events = cachedEvents
@@ -328,17 +483,24 @@ class StorageManager(private val context: Context) {
     }
 
     /**
-     * 规范化扫描 Obsidian 库：先定位 Vault 根目录，再按需过滤数据子文件夹，精准提取相对路径
-     * Standard Vault Scanner: Locates Vault root, scans specified data folders and computes relative paths
+     * 规范化扫描 Obsidian 库：
+     * 1. 自动优先探测 `.obsidian/obpartner-bridge.json` (Protocol v1.1)
+     * 2. 若存在 Bridge 契约，按 `sources[]`（含 `recursive`、`types`、`filters`、`excludeTags`）精准扫描
+     * 3. 聚合 `HabitRecord` 独立打卡记录笔记，确保习惯连续天数与 Freepace 桌面端完全一致
      */
     fun scanVault(): Triple<List<CalendarEvent>, List<TaskItem>, List<HabitItem>> {
+        val rawSettings = getRawLocalSettings()
+        val vaultRoot = rawSettings.getEffectiveVaultPath()
+
+        // 1. 尝试从 Vault 加载最新 Bridge v1.1 配置
+        val bridge = if (vaultRoot.isNotBlank()) loadBridgeConfigFromVault(vaultRoot) else null
         val settings = getSettings()
-        val vaultRoot = settings.getEffectiveVaultPath()
         val dataFolderList = settings.getDataFolderList()
 
         val events = mutableListOf<CalendarEvent>()
         val tasks = mutableListOf<TaskItem>()
         val habits = mutableListOf<HabitItem>()
+        val habitRecordsByName = mutableMapOf<String, MutableList<String>>()
 
         val todayDate = Date()
         val todayStr = CalendarUtils.formatDate(todayDate)
@@ -354,75 +516,113 @@ class StorageManager(private val context: Context) {
         var scannedFilesCount = 0
 
         if (vaultRoot.isNotBlank()) {
+            val useBridgeSources = bridge != null && bridge.sources.isNotEmpty()
             if (vaultRoot.startsWith("content://")) {
-                // 1. SAF 模式
                 try {
-                    val rootUri = Uri.parse(vaultRoot)
-                    val rootDoc = DocumentFile.fromTreeUri(context, rootUri)
+                    val rootDoc = DocumentFile.fromTreeUri(context, Uri.parse(vaultRoot))
                     if (rootDoc != null && rootDoc.isDirectory) {
-                        if (dataFolderList.isNotEmpty()) {
+                        if (useBridgeSources) {
+                            for (source in bridge!!.sources) {
+                                val targetPair = if (source.folder.isBlank()) {
+                                    Pair(rootDoc, "")
+                                } else {
+                                    findSubDocumentDir(rootDoc, source.folder)
+                                }
+                                if (targetPair != null && targetPair.first.isDirectory) {
+                                    scanDocumentDir(
+                                        dir = targetPair.first,
+                                        settings = settings,
+                                        bridge = bridge,
+                                        source = source,
+                                        recursive = source.recursive,
+                                        todayMidnight = todayMidnight,
+                                        todayStr = todayStr,
+                                        events = events,
+                                        tasks = tasks,
+                                        habits = habits,
+                                        habitRecordsByName = habitRecordsByName,
+                                        relativeParent = targetPair.second
+                                    ) { scannedFilesCount++ }
+                                }
+                            }
+                        } else if (dataFolderList.isNotEmpty()) {
                             for (folderItem in dataFolderList) {
-                                // 1.1 若为独立 SAF URI
                                 if (folderItem.startsWith("content://")) {
                                     try {
                                         val subDoc = DocumentFile.fromTreeUri(context, Uri.parse(folderItem))
                                         if (subDoc != null && subDoc.isDirectory) {
-                                            val relName = subDoc.name ?: ""
-                                            scanDocumentDir(subDoc, settings, todayMidnight, todayStr, events, tasks, habits, relName) {
+                                            scanDocumentDir(subDoc, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, subDoc.name ?: "") {
                                                 scannedFilesCount++
                                             }
                                             continue
                                         }
                                     } catch (_: Exception) {}
                                 }
-
-                                // 1.2 若为绝对物理路径且本地可直接访问
                                 if ((folderItem.startsWith("/storage/") || folderItem.startsWith("/sdcard/")) && File(folderItem).isDirectory) {
                                     val targetLocal = File(folderItem)
                                     val relParent = extractVaultRelativePath(targetLocal.absolutePath, settings)
-                                    scanLocalDir(targetLocal, targetLocal.parentFile ?: targetLocal, settings, todayMidnight, todayStr, events, tasks, habits, fallbackRelativeParent = relParent) {
+                                    scanLocalDir(targetLocal, targetLocal.parentFile ?: targetLocal, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, fallbackRelativeParent = relParent) {
                                         scannedFilesCount++
                                     }
                                     continue
                                 }
-
-                                // 1.3 相对子路径 (如 "01_Daily/日历") 或绝对路径转库内相对子路径
                                 val relSubPath = if (folderItem.startsWith("/storage/") || folderItem.startsWith("/sdcard/")) {
                                     extractVaultRelativePath(folderItem, settings)
-                                } else {
-                                    folderItem
-                                }
-
+                                } else folderItem
                                 val found = findSubDocumentDir(rootDoc, relSubPath)
                                 if (found != null && found.first.isDirectory) {
-                                    scanDocumentDir(found.first, settings, todayMidnight, todayStr, events, tasks, habits, found.second) {
+                                    scanDocumentDir(found.first, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, found.second) {
                                         scannedFilesCount++
                                     }
                                 }
                             }
                         } else {
-                            scanDocumentDir(rootDoc, settings, todayMidnight, todayStr, events, tasks, habits, "") {
+                            scanDocumentDir(rootDoc, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, "") {
                                 scannedFilesCount++
                             }
                         }
                     }
                 } catch (_: Exception) {}
             } else {
-                // 2. 本地标准路径模式
                 try {
                     val rootDir = File(vaultRoot)
                     if (rootDir.exists() && rootDir.isDirectory) {
-                        if (dataFolderList.isNotEmpty()) {
+                        if (useBridgeSources) {
+                            for (source in bridge!!.sources) {
+                                val targetPair = if (source.folder.isBlank()) {
+                                    Pair(rootDir, "")
+                                } else {
+                                    findLocalSubDir(rootDir, source.folder)
+                                }
+                                if (targetPair != null && targetPair.first.exists() && targetPair.first.isDirectory) {
+                                    scanLocalDir(
+                                        dir = targetPair.first,
+                                        vaultRoot = rootDir,
+                                        settings = settings,
+                                        bridge = bridge,
+                                        source = source,
+                                        recursive = source.recursive,
+                                        todayMidnight = todayMidnight,
+                                        todayStr = todayStr,
+                                        events = events,
+                                        tasks = tasks,
+                                        habits = habits,
+                                        habitRecordsByName = habitRecordsByName,
+                                        fallbackRelativeParent = targetPair.second
+                                    ) { scannedFilesCount++ }
+                                }
+                            }
+                        } else if (dataFolderList.isNotEmpty()) {
                             for (folderItem in dataFolderList) {
                                 val found = findLocalSubDir(rootDir, folderItem)
                                 if (found != null && found.first.exists() && found.first.isDirectory) {
-                                    scanLocalDir(found.first, rootDir, settings, todayMidnight, todayStr, events, tasks, habits, fallbackRelativeParent = found.second) {
+                                    scanLocalDir(found.first, rootDir, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, fallbackRelativeParent = found.second) {
                                         scannedFilesCount++
                                     }
                                 }
                             }
                         } else {
-                            scanLocalDir(rootDir, rootDir, settings, todayMidnight, todayStr, events, tasks, habits) {
+                            scanLocalDir(rootDir, rootDir, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName) {
                                 scannedFilesCount++
                             }
                         }
@@ -430,7 +630,6 @@ class StorageManager(private val context: Context) {
                 } catch (_: Exception) {}
             }
         } else {
-            // 用户未配置时探测安卓常见 Obsidian 目录
             val candidateFolders = listOf(
                 "/storage/emulated/0/Documents/Obsidian",
                 "/storage/emulated/0/Obsidian",
@@ -440,35 +639,278 @@ class StorageManager(private val context: Context) {
             for (fPath in candidateFolders) {
                 val dir = File(fPath)
                 if (dir.exists() && dir.isDirectory) {
-                    scanLocalDir(dir, dir, settings, todayMidnight, todayStr, events, tasks, habits) {
+                    scanLocalDir(dir, dir, settings, bridge, null, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName) {
                         scannedFilesCount++
                     }
                 }
             }
         }
 
-        // 去重与排序 (包含相对路径以避免同名跨目录被误去重)
+        // 合并 HabitRecord 独立打卡记录到对应的 HabitItem
+        val mergedHabits = habits.distinctBy { it.id }.map { h ->
+            val records = habitRecordsByName[h.name] ?: emptyList()
+            MarkdownTaskScanner.recomputeHabitWithRecords(h, records, todayStr)
+        }
+
         val distinctEvents = events.distinctBy { "${it.title}_${it.start}_${it.end}_${it.vaultRelativePath}" }.sortedBy { it.start }
         val distinctTasks = tasks.distinctBy { it.id }
-        val distinctHabits = habits.distinctBy { it.id }
 
-        // 更新内存缓存与磁盘持久化快照
         cachedEvents = distinctEvents
         cachedTasks = distinctTasks
-        cachedHabits = distinctHabits
+        cachedHabits = mergedHabits
         lastScanTimestamp = System.currentTimeMillis()
-        saveDiskSnapshot(distinctEvents)
+        saveDiskSnapshot(distinctEvents, distinctTasks)
 
-        val folderDesc = if (dataFolderList.isNotEmpty()) "【${dataFolderList.joinToString(", ")}】" else "整个库"
-        lastScanSummary = "扫描完成：已扫描 $folderDesc 共 $scannedFilesCount 个笔记，解析出 ${distinctEvents.size} 个日程，${distinctTasks.size} 个待办，${distinctHabits.size} 个习惯"
+        val modeLabel = if (bridge != null) {
+            "Bridge v${bridge.protocolVersion} (${bridge.sourcePlugin}, ${bridge.sources.size}个源)"
+        } else if (dataFolderList.isNotEmpty()) {
+            "【${dataFolderList.joinToString(", ")}】"
+        } else {
+            "整个库"
+        }
+        lastScanSummary = "扫描完成 [$modeLabel]：共 $scannedFilesCount 篇笔记，${distinctEvents.size} 个日程，${distinctTasks.size} 个待办，${mergedHabits.size} 个习惯"
 
-        return Triple(distinctEvents, distinctTasks, distinctHabits)
+        return Triple(distinctEvents, distinctTasks, mergedHabits)
     }
 
-    /**
-     * 在 SAF DocumentFile 树中根据多层相对子路径 (如 "01_Daily/日历") 查找目标目录
-     * 若直接层级未命中，进行有限深度递归探测以兼容用户简写或深层目录
-     */
+    private fun processMarkdownContent(
+        path: String,
+        fileName: String,
+        relPath: String,
+        text: String,
+        settings: AppSettings,
+        bridge: BridgeConfig?,
+        source: BridgeSource?,
+        todayMidnight: Long,
+        todayStr: String
+    ): FileCacheEntry {
+        val (fm, body) = FrontmatterScanner.extractFrontmatterAndBody(text)
+        val fEvents = mutableListOf<CalendarEvent>()
+        val fTasks = mutableListOf<TaskItem>()
+        val fHabits = mutableListOf<HabitItem>()
+        var habitRecord: Pair<String, String>? = null
+
+        val calSchema = bridge?.schema?.calendar
+        val taskSchema = bridge?.schema?.task
+        val habitSchema = bridge?.schema?.habit ?: HabitSchema()
+
+        // HabitRecord 不受普通任务筛选器拦截，始终提取以便聚合打卡历史
+        if (fm.isNotEmpty() && (source == null || source.supportsHabit())) {
+            habitRecord = MarkdownTaskScanner.parseHabitRecord(fileName, fm, habitSchema)
+        }
+
+        val passesSourceFilter = source?.matches(fm) ?: true
+        if (passesSourceFilter) {
+            if (fm.isNotEmpty()) {
+                if (source == null || source.supportsCalendar()) {
+                    MarkdownEventScanner.parseEvent(
+                        filePath = path,
+                        fileName = fileName,
+                        frontmatter = fm,
+                        settings = settings,
+                        relativePath = relPath,
+                        schema = calSchema,
+                        source = source
+                    )?.let { fEvents.add(it) }
+                }
+                if (source == null || source.supportsTask()) {
+                    MarkdownTaskScanner.parseTask(
+                        filePath = path,
+                        fileName = fileName,
+                        frontmatter = fm,
+                        settings = settings,
+                        todayMidnight = todayMidnight,
+                        relativePath = relPath,
+                        schema = taskSchema
+                    )?.let { fTasks.add(it) }
+                }
+                if (source == null || source.supportsHabit()) {
+                    MarkdownTaskScanner.parseHabit(
+                        filePath = path,
+                        fileName = fileName,
+                        frontmatter = fm,
+                        todayStr = todayStr,
+                        relativePath = relPath,
+                        schema = habitSchema
+                    )?.let { fHabits.add(it) }
+                }
+            }
+            if (source == null || source.supportsCalendar()) {
+                val bodyEvents = MarkdownEventScanner.parseBodyEvents(
+                    filePath = path,
+                    fileName = fileName,
+                    bodyContent = body,
+                    frontmatter = fm,
+                    settings = settings,
+                    relativePath = relPath,
+                    schema = calSchema
+                )
+                fEvents.addAll(bodyEvents)
+            }
+        }
+
+        return FileCacheEntry(
+            lastModified = 0L,
+            fileSize = 0L,
+            sourceSignature = source?.id ?: "default",
+            events = fEvents,
+            tasks = fTasks,
+            habits = fHabits,
+            habitRecord = habitRecord
+        )
+    }
+
+    private fun scanLocalDir(
+        dir: File,
+        vaultRoot: File,
+        settings: AppSettings,
+        bridge: BridgeConfig?,
+        source: BridgeSource?,
+        recursive: Boolean,
+        todayMidnight: Long,
+        todayStr: String,
+        events: MutableList<CalendarEvent>,
+        tasks: MutableList<TaskItem>,
+        habits: MutableList<HabitItem>,
+        habitRecordsByName: MutableMap<String, MutableList<String>>,
+        fallbackRelativeParent: String = "",
+        onFileScanned: () -> Unit
+    ) {
+        val fileSequence = if (recursive) {
+            dir.walkTopDown().onEnter { d -> !shouldIgnoreDirectory(d.name) }
+        } else {
+            (dir.listFiles()?.asSequence() ?: emptySequence())
+        }
+
+        val sourceSig = "${source?.id ?: "default"}_${bridge?.updatedAt ?: 0L}"
+
+        fileSequence
+            .filter { it.isFile && (it.extension.equals("md", ignoreCase = true) || it.extension.equals("markdown", ignoreCase = true)) }
+            .forEach { file ->
+                onFileScanned()
+                try {
+                    val lm = file.lastModified()
+                    val sz = file.length()
+                    val cacheKey = "${file.absolutePath}::$sourceSig"
+                    val cachedEntry = fileCache[cacheKey]
+                    if (cachedEntry != null && cachedEntry.lastModified == lm && cachedEntry.fileSize == sz) {
+                        events.addAll(cachedEntry.events)
+                        tasks.addAll(cachedEntry.tasks)
+                        habits.addAll(cachedEntry.habits)
+                        cachedEntry.habitRecord?.let { (hName, hDate) ->
+                            habitRecordsByName.getOrPut(hName) { mutableListOf() }.add(hDate)
+                        }
+                        return@forEach
+                    }
+
+                    val computedRel = file.relativeToOrNull(vaultRoot)?.path?.replace("\\", "/")?.removePrefix("/")
+                    val relPath = if (!computedRel.isNullOrBlank() && !computedRel.startsWith("..")) {
+                        computedRel
+                    } else if (fallbackRelativeParent.isNotBlank()) {
+                        val subRel = file.relativeToOrNull(dir)?.path?.replace("\\", "/")?.removePrefix("/") ?: file.name
+                        if (subRel.isBlank() || subRel == file.name) {
+                            if (fallbackRelativeParent.endsWith(file.name)) fallbackRelativeParent else "$fallbackRelativeParent/${file.name}"
+                        } else {
+                            "$fallbackRelativeParent/$subRel"
+                        }
+                    } else {
+                        extractVaultRelativePath(file.absolutePath, settings)
+                    }
+
+                    val text = file.readText()
+                    val entry = processMarkdownContent(
+                        path = file.absolutePath,
+                        fileName = file.name,
+                        relPath = relPath,
+                        text = text,
+                        settings = settings,
+                        bridge = bridge,
+                        source = source,
+                        todayMidnight = todayMidnight,
+                        todayStr = todayStr
+                    ).copy(lastModified = lm, fileSize = sz, sourceSignature = sourceSig)
+
+                    fileCache[cacheKey] = entry
+                    events.addAll(entry.events)
+                    tasks.addAll(entry.tasks)
+                    habits.addAll(entry.habits)
+                    entry.habitRecord?.let { (hName, hDate) ->
+                        habitRecordsByName.getOrPut(hName) { mutableListOf() }.add(hDate)
+                    }
+                } catch (_: Exception) {}
+            }
+    }
+
+    private fun scanDocumentDir(
+        dir: DocumentFile,
+        settings: AppSettings,
+        bridge: BridgeConfig?,
+        source: BridgeSource?,
+        recursive: Boolean,
+        todayMidnight: Long,
+        todayStr: String,
+        events: MutableList<CalendarEvent>,
+        tasks: MutableList<TaskItem>,
+        habits: MutableList<HabitItem>,
+        habitRecordsByName: MutableMap<String, MutableList<String>>,
+        relativeParent: String,
+        onFileScanned: () -> Unit
+    ) {
+        val sourceSig = "${source?.id ?: "default"}_${bridge?.updatedAt ?: 0L}"
+        val files = dir.listFiles()
+        for (doc in files) {
+            val docName = doc.name ?: continue
+            if (doc.isDirectory) {
+                if (recursive && !shouldIgnoreDirectory(docName)) {
+                    val nextRel = if (relativeParent.isBlank()) docName else "$relativeParent/$docName"
+                    scanDocumentDir(doc, settings, bridge, source, true, todayMidnight, todayStr, events, tasks, habits, habitRecordsByName, nextRel, onFileScanned)
+                }
+            } else if (doc.isFile && (docName.endsWith(".md", ignoreCase = true) || docName.endsWith(".markdown", ignoreCase = true))) {
+                onFileScanned()
+                try {
+                    val path = doc.uri.toString()
+                    val lm = doc.lastModified()
+                    val sz = doc.length()
+                    val cacheKey = "$path::$sourceSig"
+                    val cachedEntry = fileCache[cacheKey]
+                    if (cachedEntry != null && cachedEntry.lastModified == lm && cachedEntry.fileSize == sz) {
+                        events.addAll(cachedEntry.events)
+                        tasks.addAll(cachedEntry.tasks)
+                        habits.addAll(cachedEntry.habits)
+                        cachedEntry.habitRecord?.let { (hName, hDate) ->
+                            habitRecordsByName.getOrPut(hName) { mutableListOf() }.add(hDate)
+                        }
+                        continue
+                    }
+
+                    val relPath = if (relativeParent.isBlank()) docName else "$relativeParent/$docName"
+                    context.contentResolver.openInputStream(doc.uri)?.use { stream ->
+                        val text = stream.bufferedReader().use { it.readText() }
+                        val entry = processMarkdownContent(
+                            path = path,
+                            fileName = docName,
+                            relPath = relPath,
+                            text = text,
+                            settings = settings,
+                            bridge = bridge,
+                            source = source,
+                            todayMidnight = todayMidnight,
+                            todayStr = todayStr
+                        ).copy(lastModified = lm, fileSize = sz, sourceSignature = sourceSig)
+
+                        fileCache[cacheKey] = entry
+                        events.addAll(entry.events)
+                        tasks.addAll(entry.tasks)
+                        habits.addAll(entry.habits)
+                        entry.habitRecord?.let { (hName, hDate) ->
+                            habitRecordsByName.getOrPut(hName) { mutableListOf() }.add(hDate)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     private fun findSubDocumentDir(root: DocumentFile, subPath: String): Pair<DocumentFile, String>? {
         val cleanSubPath = subPath.replace("\\", "/").trim().removePrefix("/").removeSuffix("/")
         if (cleanSubPath.isBlank()) return Pair(root, "")
@@ -483,7 +925,6 @@ class StorageManager(private val context: Context) {
             return Pair(current, cleanSubPath)
         }
 
-        // 深度递归探测 (向下探测最多 3 层)，寻找与目标目录名匹配的子文件夹
         val targetName = parts.last()
         return findDocumentDirDeep(root, targetName, currentRelPath = "", maxDepth = 3)
     }
@@ -506,12 +947,8 @@ class StorageManager(private val context: Context) {
         return null
     }
 
-    /**
-     * 在本地文件系统下查找子目录，支持绝对路径、多层相对路径及深度探测兜底
-     */
     private fun findLocalSubDir(rootDir: File, folderPath: String): Pair<File, String>? {
         val cleanPath = folderPath.replace("\\", "/").trim()
-        // 1. 若为绝对路径
         if (cleanPath.startsWith("/storage/") || cleanPath.startsWith("/sdcard/") || File(cleanPath).isAbsolute) {
             val f = File(cleanPath)
             if (f.exists() && f.isDirectory) {
@@ -520,14 +957,12 @@ class StorageManager(private val context: Context) {
             }
         }
 
-        // 2. 相对路径 (如 "01_Daily/日历" 或 "日历")
         val cleanRel = cleanPath.removePrefix("/").removeSuffix("/")
         val target = File(rootDir, cleanRel)
         if (target.exists() && target.isDirectory) {
             return Pair(target, cleanRel)
         }
 
-        // 3. 深度探测兜底 (防止用户只写单个名称，但实际存在于子目录如 "01_Daily/日历")
         val targetName = cleanRel.substringAfterLast("/")
         val deepFound = findLocalDirDeep(rootDir, targetName, maxDepth = 3)
         if (deepFound != null) {
@@ -551,173 +986,27 @@ class StorageManager(private val context: Context) {
         return null
     }
 
-    private fun scanLocalDir(
-        dir: File,
-        vaultRoot: File,
-        settings: AppSettings,
-        todayMidnight: Long,
-        todayStr: String,
-        events: MutableList<CalendarEvent>,
-        tasks: MutableList<TaskItem>,
-        habits: MutableList<HabitItem>,
-        fallbackRelativeParent: String = "",
-        onFileScanned: () -> Unit
-    ) {
-        dir.walkTopDown()
-            .onEnter { d -> !shouldIgnoreDirectory(d.name) }
-            .filter { it.isFile && (it.extension.equals("md", ignoreCase = true) || it.extension.equals("markdown", ignoreCase = true)) }
-            .forEach { file ->
-                onFileScanned()
-                try {
-                    val lm = file.lastModified()
-                    val sz = file.length()
-                    val cachedEntry = fileCache[file.absolutePath]
-                    if (cachedEntry != null && cachedEntry.lastModified == lm && cachedEntry.fileSize == sz) {
-                        events.addAll(cachedEntry.events)
-                        tasks.addAll(cachedEntry.tasks)
-                        habits.addAll(cachedEntry.habits)
-                        return@forEach
-                    }
-
-                    val computedRel = file.relativeToOrNull(vaultRoot)?.path?.replace("\\", "/")?.removePrefix("/")
-                    val relPath = if (!computedRel.isNullOrBlank() && !computedRel.startsWith("..")) {
-                        computedRel
-                    } else if (fallbackRelativeParent.isNotBlank()) {
-                        val subRel = file.relativeToOrNull(dir)?.path?.replace("\\", "/")?.removePrefix("/") ?: file.name
-                        if (subRel.isBlank() || subRel == file.name) {
-                            if (fallbackRelativeParent.endsWith(file.name)) fallbackRelativeParent else "$fallbackRelativeParent/${file.name}"
-                        } else {
-                            "$fallbackRelativeParent/$subRel"
-                        }
-                    } else {
-                        extractVaultRelativePath(file.absolutePath, settings)
-                    }
-                    val text = file.readText()
-                    val (fm, body) = FrontmatterScanner.extractFrontmatterAndBody(text)
-                    val fEvents = mutableListOf<CalendarEvent>()
-                    val fTasks = mutableListOf<TaskItem>()
-                    val fHabits = mutableListOf<HabitItem>()
-
-                    if (fm.isNotEmpty()) {
-                        MarkdownEventScanner.parseEvent(file.absolutePath, file.name, fm, settings, relativePath = relPath)?.let {
-                            fEvents.add(it)
-                        }
-                        MarkdownTaskScanner.parseTask(file.absolutePath, file.name, fm, settings, todayMidnight, relativePath = relPath)?.let {
-                            fTasks.add(it)
-                        }
-                        MarkdownTaskScanner.parseHabit(file.absolutePath, file.name, fm, todayStr, relativePath = relPath)?.let {
-                            fHabits.add(it)
-                        }
-                    }
-                    val bodyEvents = MarkdownEventScanner.parseBodyEvents(file.absolutePath, file.name, body, fm, settings, relativePath = relPath)
-                    fEvents.addAll(bodyEvents)
-
-                    fileCache[file.absolutePath] = FileCacheEntry(lm, sz, fEvents, fTasks, fHabits)
-                    events.addAll(fEvents)
-                    tasks.addAll(fTasks)
-                    habits.addAll(fHabits)
-                } catch (_: Exception) {}
-            }
-    }
-
-    private fun scanDocumentDir(
-        dir: DocumentFile,
-        settings: AppSettings,
-        todayMidnight: Long,
-        todayStr: String,
-        events: MutableList<CalendarEvent>,
-        tasks: MutableList<TaskItem>,
-        habits: MutableList<HabitItem>,
-        relativeParent: String,
-        onFileScanned: () -> Unit
-    ) {
-        val files = dir.listFiles()
-        for (doc in files) {
-            val docName = doc.name ?: continue
-            if (doc.isDirectory) {
-                if (!shouldIgnoreDirectory(docName)) {
-                    val nextRel = if (relativeParent.isBlank()) docName else "$relativeParent/$docName"
-                    scanDocumentDir(doc, settings, todayMidnight, todayStr, events, tasks, habits, nextRel, onFileScanned)
-                }
-            } else if (doc.isFile && (docName.endsWith(".md", ignoreCase = true) || docName.endsWith(".markdown", ignoreCase = true))) {
-                onFileScanned()
-                try {
-                    val path = doc.uri.toString()
-                    val lm = doc.lastModified()
-                    val sz = doc.length()
-                    val cachedEntry = fileCache[path]
-                    if (cachedEntry != null && cachedEntry.lastModified == lm && cachedEntry.fileSize == sz) {
-                        events.addAll(cachedEntry.events)
-                        tasks.addAll(cachedEntry.tasks)
-                        habits.addAll(cachedEntry.habits)
-                        continue
-                    }
-
-                    val relPath = if (relativeParent.isBlank()) docName else "$relativeParent/$docName"
-                    context.contentResolver.openInputStream(doc.uri)?.use { stream ->
-                        val text = stream.bufferedReader().use { it.readText() }
-                        val (fm, body) = FrontmatterScanner.extractFrontmatterAndBody(text)
-                        val fEvents = mutableListOf<CalendarEvent>()
-                        val fTasks = mutableListOf<TaskItem>()
-                        val fHabits = mutableListOf<HabitItem>()
-
-                        if (fm.isNotEmpty()) {
-                            MarkdownEventScanner.parseEvent(path, docName, fm, settings, relativePath = relPath)?.let {
-                                fEvents.add(it)
-                            }
-                            MarkdownTaskScanner.parseTask(path, docName, fm, settings, todayMidnight, relativePath = relPath)?.let {
-                                fTasks.add(it)
-                            }
-                            MarkdownTaskScanner.parseHabit(path, docName, fm, todayStr, relativePath = relPath)?.let {
-                                fHabits.add(it)
-                            }
-                        }
-                        val bodyEvents = MarkdownEventScanner.parseBodyEvents(path, docName, body, fm, settings, relativePath = relPath)
-                        fEvents.addAll(bodyEvents)
-
-                        fileCache[path] = FileCacheEntry(lm, sz, fEvents, fTasks, fHabits)
-                        events.addAll(fEvents)
-                        tasks.addAll(fTasks)
-                        habits.addAll(fHabits)
-                    }
-                } catch (_: Exception) {}
-            }
-        }
-    }
-
     /**
      * 生成呼起 Obsidian 并直接打开指定笔记的标准 Intent
-     * 严格遵循 Obsidian 官方 URI Scheme: obsidian://open?vault=<vaultName>&file=<relativePathInVault>
-     * 坚决杜绝移动端完整绝对路径 (/storage/...) 与前导斜杠，确保 100% 精确唤醒并打开对应笔记
-     *
-     * Generate standard Intent to open note in Obsidian using official relative path protocol
      */
     fun createOpenObsidianIntent(filePath: String, relativePathInVault: String? = null): Intent {
         val settings = getSettings()
         var vaultName = settings.obsidianVaultName.trim()
         val cleanPath = filePath.substringBefore("#").trim()
 
-        // 1. 获取纯净的相对路径 (优先使用传入的 relativePathInVault)
         var targetRelativePath = (relativePathInVault?.trim() ?: "").replace("\\", "/").removePrefix("/")
-
-        // 2. 若无传入相对路径，从 cleanPath 和设置中智能提取纯净相对路径
         if (targetRelativePath.isBlank()) {
             targetRelativePath = extractVaultRelativePath(cleanPath, settings)
         }
-
         targetRelativePath = targetRelativePath.replace("\\", "/").removePrefix("/")
 
-        // 若依然误带库名前缀 (例如 "MyVault/日历/today.md")，剥离第一级库名，因为 obsidian://open 的 file 参数是在库根目录下寻址
         if (vaultName.isNotBlank() && targetRelativePath.startsWith("$vaultName/")) {
             targetRelativePath = targetRelativePath.substringAfter("$vaultName/").removePrefix("/")
         }
-
-        // 若库名为空，尝试从路径中自动推导
         if (vaultName.isBlank()) {
             vaultName = guessVaultName(cleanPath, settings)
         }
 
-        // 3. 构建符合 Obsidian 官方规范的 URI
         val uri = if (vaultName.isNotBlank() && targetRelativePath.isNotBlank()) {
             val encodedVault = URLEncoder.encode(vaultName, StandardCharsets.UTF_8.toString()).replace("+", "%20")
             val encodedFile = URLEncoder.encode(targetRelativePath, StandardCharsets.UTF_8.toString()).replace("+", "%20")
@@ -744,6 +1033,29 @@ class StorageManager(private val context: Context) {
         }
     }
 
+    /**
+     * 生成 Protocol v1.1 插件增强唤醒 Intent (obsidian://obpartner?action=...)
+     */
+    fun createBridgeActionIntent(
+        action: String,
+        extraParams: Map<String, String> = emptyMap()
+    ): Intent {
+        val vaultName = getSettings().obsidianVaultName.trim()
+        val builder = Uri.Builder()
+            .scheme("obsidian")
+            .authority("obpartner")
+            .appendQueryParameter("action", action)
+        if (vaultName.isNotBlank()) {
+            builder.appendQueryParameter("vault", vaultName)
+        }
+        for ((k, v) in extraParams) {
+            if (v.isNotBlank()) builder.appendQueryParameter(k, v)
+        }
+        return Intent(Intent.ACTION_VIEW, builder.build()).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
     private fun extractVaultRelativePath(cleanPath: String, settings: AppSettings): String {
         val vaultRoot = settings.getEffectiveVaultPath()
         val vaultName = settings.obsidianVaultName.trim()
@@ -760,7 +1072,6 @@ class StorageManager(private val context: Context) {
             return Uri.parse(cleanPath).lastPathSegment?.substringAfterLast(":")?.substringAfterLast("/") ?: File(cleanPath).name
         }
 
-        // 本地路径
         if (vaultRoot.isNotBlank() && cleanPath.startsWith(vaultRoot)) {
             return cleanPath.removePrefix(vaultRoot).removePrefix("/")
         }
@@ -768,7 +1079,6 @@ class StorageManager(private val context: Context) {
             return cleanPath.substringAfter("/$vaultName/").removePrefix("/")
         }
 
-        // 向上探测 .obsidian 目录以精准截取
         val fileObj = File(cleanPath)
         var curr = fileObj.parentFile
         while (curr != null && curr.name.isNotBlank()) {
@@ -784,11 +1094,11 @@ class StorageManager(private val context: Context) {
     private fun guessVaultName(cleanPath: String, settings: AppSettings): String {
         val vaultRoot = settings.getEffectiveVaultPath()
         if (vaultRoot.isNotBlank()) {
-            if (vaultRoot.startsWith("content://")) {
+            return if (vaultRoot.startsWith("content://")) {
                 val decoded = Uri.decode(vaultRoot)
-                return decoded.substringAfterLast("/").substringAfterLast(":")
+                decoded.substringAfterLast("/").substringAfterLast(":")
             } else {
-                return File(vaultRoot).name
+                File(vaultRoot).name
             }
         }
         val fileObj = File(cleanPath)

@@ -3,6 +3,7 @@ package com.obpartner.app.ui.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,6 +48,8 @@ fun MonthViewScreen(
 ) {
     val context = LocalContext.current
     val storageManager = remember { StorageManager(context) }
+    val isDark = isSystemInDarkTheme()
+    val colorMap = remember(events) { storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap() }
 
     var currentMonthDate by remember { mutableStateOf(Date()) }
     var selectedDate by remember { mutableStateOf(Date()) }
@@ -150,6 +153,8 @@ fun MonthViewScreen(
                                     .fillMaxHeight(),
                                 cell = cell,
                                 isSelected = isSelected,
+                                isDark = isDark,
+                                colorMap = colorMap,
                                 lunar = lunar,
                                 dayEvents = dayEvents,
                                 onClick = { selectedDate = cell.date }
@@ -209,12 +214,7 @@ fun MonthViewScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
-                                .clickable {
-                                    // 核心联动：点击直接在 Obsidian 中打开 / Open in Obsidian
-                                    storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath)
-                                        .let { context.startActivity(it) }
-                                    onEventClick(event)
-                                },
+                                .clickable { onEventClick(event) },
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                             )
@@ -225,7 +225,7 @@ fun MonthViewScreen(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val accentColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "border")
+                                val accentColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                                 val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
 
                                 Box(
@@ -285,6 +285,8 @@ private fun MonthCellItem(
     modifier: Modifier = Modifier,
     cell: CalendarUtils.MonthCell,
     isSelected: Boolean,
+    isDark: Boolean,
+    colorMap: Map<String, String>,
     lunar: com.obpartner.app.model.LunarDetails,
     dayEvents: List<CalendarEvent>,
     onClick: () -> Unit
@@ -362,9 +364,9 @@ private fun MonthCellItem(
             if (dayEvents.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(2.dp))
                 val firstEvent = dayEvents.first()
-                val pillBg = ColorUtils.stringToColor(firstEvent.colorValue, isDark = true, mode = "bg")
-                val pillText = ColorUtils.stringToColor(firstEvent.colorValue, isDark = true, mode = "text")
-                val pillBorder = ColorUtils.stringToColor(firstEvent.colorValue, isDark = true, mode = "border")
+                val pillBg = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
+                val pillText = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
+                val pillBorder = ColorUtils.stringToColor(firstEvent.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
                 val displayTitle = if (firstEvent.displayText.isNotBlank()) firstEvent.displayText else firstEvent.title
 
                 Box(

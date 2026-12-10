@@ -17,7 +17,12 @@ object ColorUtils {
      * @param isDark 是否为暗黑模式 / Dark mode flag
      * @param mode "bg" (柔和背景色), "text" (高对比度文字色), "border" (边框色)
      */
-    fun stringToColor(str: String, isDark: Boolean = true, mode: String = "bg"): Color {
+    fun stringToColor(
+        str: String,
+        isDark: Boolean = true,
+        mode: String = "bg",
+        colorMap: Map<String, String> = emptyMap()
+    ): Color {
         if (str.isBlank() || str.equals("default", ignoreCase = true)) {
             return when (mode) {
                 "text" -> if (isDark) Color(0xFFECEFF1) else Color(0xFF263238)
@@ -26,14 +31,27 @@ object ColorUtils {
             }
         }
 
+        // 0. 优先命中 Bridge ui.colorMap 固定配色快照 (保证与 Freepace 桌面端严格同色)
+        val resolvedInput = colorMap[str]?.takeIf { it.isNotBlank() } ?: str
+
         // 1. 如果是显式十六进制颜色 (如 #7C4DFF)
-        if (str.startsWith("#") && (str.length == 7 || str.length == 9)) {
+        if (resolvedInput.startsWith("#") && (resolvedInput.length == 7 || resolvedInput.length == 9)) {
             try {
-                val parsed = Color(android.graphics.Color.parseColor(str))
+                val parsed = Color(android.graphics.Color.parseColor(resolvedInput))
                 return when (mode) {
-                    "text" -> parsed
+                    "text" -> if (isDark) Color(
+                        red = (parsed.red * 0.45f + 0.55f).coerceIn(0f, 1f),
+                        green = (parsed.green * 0.45f + 0.55f).coerceIn(0f, 1f),
+                        blue = (parsed.blue * 0.45f + 0.55f).coerceIn(0f, 1f),
+                        alpha = 1f
+                    ) else Color(
+                        red = (parsed.red * 0.65f).coerceIn(0f, 1f),
+                        green = (parsed.green * 0.65f).coerceIn(0f, 1f),
+                        blue = (parsed.blue * 0.65f).coerceIn(0f, 1f),
+                        alpha = 1f
+                    )
                     "border" -> parsed
-                    else -> parsed.copy(alpha = if (isDark) 0.25f else 0.15f)
+                    else -> parsed.copy(alpha = if (isDark) 0.25f else 0.16f)
                 }
             } catch (_: Exception) {
             }

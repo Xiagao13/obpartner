@@ -3,6 +3,7 @@ package com.obpartner.app.ui.calendar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -49,6 +50,8 @@ fun WeekViewScreen(
 ) {
     val context = LocalContext.current
     val storageManager = remember { StorageManager(context) }
+    val isDark = isSystemInDarkTheme()
+    val colorMap = remember(events) { storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap() }
 
     // 虚拟分页以支持无限左右滑动翻周 / Virtual paging for infinite smooth week swiping
     val initialPage = 5000
@@ -125,10 +128,9 @@ fun WeekViewScreen(
                     AllDayEventsRow(
                         weekDates = weekDates,
                         allDayEventsByDate = allDayEventsByDate,
-                        onEventClick = { event ->
-                            storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath).let { context.startActivity(it) }
-                            onEventClick(event)
-                        }
+                        isDark = isDark,
+                        colorMap = colorMap,
+                        onEventClick = onEventClick
                     )
                 }
 
@@ -221,10 +223,12 @@ fun WeekViewScreen(
                                         val itemWidth = colWidth / overlapCount
                                         val xOffset = itemWidth * overlapIndex
 
-                                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "bg")
-                                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "border")
-                                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "text")
+                                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
+                                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
                                         val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
+                                        val showExtra = (event.extraData["_show_content"]?.toString()?.toBooleanStrictOrNull() ?: settings.showContent)
+                                        val customFields = event.extraData["_display_fields"]?.toString()?.takeIf { it.isNotBlank() } ?: settings.displayFields
 
                                         Box(
                                             modifier = Modifier
@@ -235,12 +239,7 @@ fun WeekViewScreen(
                                                 .clip(RoundedCornerShape(4.dp))
                                                 .background(bgColor)
                                                 .border(1.dp, borderColor, RoundedCornerShape(4.dp))
-                                                .clickable {
-                                                    // 点击直达打开 Obsidian 笔记 / Click opens Obsidian directly
-                                                    storageManager.createOpenObsidianIntent(event.path, event.vaultRelativePath)
-                                                        .let { context.startActivity(it) }
-                                                    onEventClick(event)
-                                                }
+                                                .clickable { onEventClick(event) }
                                                 .padding(3.dp)
                                         ) {
                                             Column(modifier = Modifier.fillMaxSize()) {
@@ -254,20 +253,19 @@ fun WeekViewScreen(
                                                 )
                                                 Text(
                                                     text = "${CalendarUtils.formatTime(Date(event.start))} - ${CalendarUtils.formatTime(Date(event.end))}",
-                                                    color = Color.White.copy(alpha = 0.85f),
+                                                    color = textColor.copy(alpha = 0.85f),
                                                     fontSize = 8.sp,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
-                                                // Freepace 扩展内容与属性字段展示
-                                                if (settings.showContent && itemHeight >= 46.dp) {
-                                                    val fieldKeys = settings.displayFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                                                if (showExtra && itemHeight >= 46.dp) {
+                                                    val fieldKeys = customFields.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                                                     for (fKey in fieldKeys) {
                                                         val fVal = event.extraData[fKey]?.toString()
                                                         if (!fVal.isNullOrBlank() && fVal != displayTitle) {
                                                             Text(
                                                                 text = "$fKey: $fVal",
-                                                                color = Color.White.copy(alpha = 0.75f),
+                                                                color = textColor.copy(alpha = 0.78f),
                                                                 fontSize = 7.5.sp,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
@@ -372,6 +370,8 @@ private fun WeekHeaderRow(weekDates: List<Date>) {
 private fun AllDayEventsRow(
     weekDates: List<Date>,
     allDayEventsByDate: Map<Date, List<CalendarEvent>>,
+    isDark: Boolean,
+    colorMap: Map<String, String>,
     onEventClick: (CalendarEvent) -> Unit
 ) {
     Surface(
@@ -391,9 +391,9 @@ private fun AllDayEventsRow(
                         .padding(horizontal = 2.dp)
                 ) {
                     dayAllDayEvents.forEach { event ->
-                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "bg")
-                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "border")
-                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = true, mode = "text")
+                        val bgColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "bg", colorMap = colorMap)
+                        val borderColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "border", colorMap = colorMap)
+                        val textColor = ColorUtils.stringToColor(event.colorValue, isDark = isDark, mode = "text", colorMap = colorMap)
                         val displayTitle = if (event.displayText.isNotBlank()) event.displayText else event.title
 
                         Box(

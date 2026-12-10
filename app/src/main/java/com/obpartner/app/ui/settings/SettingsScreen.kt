@@ -191,6 +191,67 @@ fun SettingsScreen(
             }
         }
 
+        // ================= Protocol v1.1 Bridge 插件同步状态卡片 =================
+        val bridgeConfig = remember(vaultPath) { storageManager.getActiveBridgeConfig() }
+        Card(
+            colors = CardDefaults.cardColors(
+                containerColor = if (bridgeConfig != null) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                }
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = if (bridgeConfig != null) {
+                        "🔗 已连接 Obsidian 插件契约 (Protocol v${bridgeConfig.protocolVersion})"
+                    } else {
+                        "🔗 未检测到 .obsidian/obpartner-bridge.json"
+                    },
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (bridgeConfig != null) {
+                    Text(
+                        text = "来源插件：${bridgeConfig.sourcePlugin}  •  库名：${bridgeConfig.vaultName.ifBlank { "未声明" }}",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (bridgeConfig.sourceCanvases.isNotEmpty()) {
+                        Text(
+                            text = "同步画布：${bridgeConfig.sourceCanvases.joinToString("、")}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "数据源：${bridgeConfig.sources.size} 个  •  习惯模式：${bridgeConfig.schema.habit.mode}  •  配色快照：${bridgeConfig.ui.colorMap.size} 组",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    bridgeConfig.sources.forEach { src ->
+                        Text(
+                            text = "• [${src.label}] ${src.folder.ifBlank { "根目录" }} (${src.types.joinToString("/")}, ${if (src.recursive) "递归" else "仅当前层"})",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "在 Obsidian 插件导出 .obsidian/obpartner-bridge.json 后，点击保存或刷新即可自动同步目录、字段映射与配色，无需手工填写下方属性键。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         // ================= 严格规范的三步式 Obsidian 路径配置卡片 =================
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),

@@ -11,10 +11,10 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.appwidget.updateAll
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.CalendarEvent
 import com.obpartner.app.model.HabitItem
@@ -26,13 +26,13 @@ import com.obpartner.app.ui.calendar.WeekViewScreen
 import com.obpartner.app.ui.settings.SettingsScreen
 import com.obpartner.app.ui.tasks.TodayTasksScreen
 import com.obpartner.app.ui.theme.OBpartnerTheme
+import com.obpartner.app.widget.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * 主界面 Activity
- * Main Activity
  */
 class MainActivity : ComponentActivity() {
 
@@ -56,8 +56,11 @@ fun MainAppScreen() {
     val coroutineScope = rememberCoroutineScope()
 
     var settings by remember { mutableStateOf(storageManager.getSettings()) }
-    var selectedTab by remember { mutableIntStateOf(0) } // 0: 日历, 1: 任务, 2: 设置
-    var calendarSubView by remember { mutableStateOf("week") } // "day", "week", "month"
+    var bridgeConfig by remember { mutableStateOf(storageManager.getActiveBridgeConfig()) }
+    var selectedTab by remember { mutableIntStateOf(0) } // 0: 日历, 1: 待办, 2: 设置
+    var calendarSubView by remember {
+        mutableStateOf(bridgeConfig?.ui?.defaultCalendarView?.ifBlank { "week" } ?: "week")
+    }
 
     var events by remember { mutableStateOf<List<CalendarEvent>>(emptyList()) }
     var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
@@ -70,14 +73,29 @@ fun MainAppScreen() {
             val (e, t, h) = withContext(Dispatchers.IO) {
                 storageManager.scanVault()
             }
+            val latestBridge = storageManager.getActiveBridgeConfig()
+            settings = storageManager.getSettings()
+            bridgeConfig = latestBridge
             events = e
             tasks = t
             habits = h
             isLoading = false
 
-            // 自动为日程注册闹钟提醒 / Auto schedule alarms for upcoming events
-            e.forEach { event ->
-                notificationHelper.scheduleEventAlarm(event)
+            // 自动为未来日程注册闹钟提醒 (遵循 Bridge v1.1 通知开关与提前分钟数)
+            if (latestBridge?.notifications?.enabled != false) {
+                val advanceMinutes = latestBridge?.notifications?.advanceMinutes ?: 0
+                e.forEach { event ->
+                    notificationHelper.scheduleEventAlarm(event, advanceMinutes)
+                }
+            }
+
+            // 同步刷新桌面微件展示最新数据
+            withContext(Dispatchers.IO) {
+                try { CalendarWidget3x2().updateAll(context) } catch (_: Exception) {}
+                try { CalendarWidget2x3().updateAll(context) } catch (_: Exception) {}
+                try { CalendarWidget2x2().updateAll(context) } catch (_: Exception) {}
+                try { TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
+                try { TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
             }
         }
     }
@@ -86,12 +104,18 @@ fun MainAppScreen() {
         refreshData()
     }
 
+    val openEventInObsidian: (CalendarEvent) -> Unit = { ev ->
+        try {
+            val intent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
+            context.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     if (selectedTab == 0) {
-                        // 日历子视图切换单选按钮 (日 / 周 / 月)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilterChip(
                                 selected = calendarSubView == "day",
@@ -110,9 +134,9 @@ fun MainAppScreen() {
                             )
                         }
                     } else if (selectedTab == 1) {
-                        Text("今日面板 (Today's Panel)", fontSize = 18.sp)
+                        Text("今日待办", fontSize = 18.sp)
                     } else {
-                        Text("系统设置 (Settings)", fontSize = 18.sp)
+                        Text("系统设置", fontSize = 18.sp)
                     }
                 },
                 actions = {
@@ -163,34 +187,18 @@ fun MainAppScreen() {
                         "day" -> DayViewScreen(
                             events = events,
                             settings = settings,
-                            onEventClick = { ev ->
-                                try {
-                                    val intent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }
+                            onEventClick = openEventInObsidian
                         )
                         "week" -> WeekViewScreen(
                             events = events,
                             settings = settings,
-                            onEventClick = { ev ->
-                                try {
-                                    val intent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }
+                            onEventClick = openEventInObsidian
                         )
                         "month" -> MonthViewScreen(
                             events = events,
                             settings = settings,
-                            onEventClick = { ev ->
-                                try {
-                                    val intent = storageManager.createOpenObsidianIntent(ev.path, ev.vaultRelativePath)
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }
+                            onEventClick = openEventInObsidian
                         )
-
                     }
                 }
                 1 -> {
@@ -199,6 +207,7 @@ fun MainAppScreen() {
                         habits = habits,
                         onTaskUpdated = {
                             tasks = storageManager.getCachedTasksFast()
+                            habits = StorageManager.cachedHabits ?: habits
                         }
                     )
                 }
@@ -206,6 +215,7 @@ fun MainAppScreen() {
                     SettingsScreen(
                         onSettingsSaved = {
                             settings = storageManager.getSettings()
+                            bridgeConfig = storageManager.getActiveBridgeConfig()
                             refreshData()
                         }
                     )

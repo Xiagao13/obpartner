@@ -2,13 +2,14 @@ package com.obpartner.app.parser
 
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.model.AppSettings
+import com.obpartner.app.model.BridgeSource
 import com.obpartner.app.model.CalendarEvent
+import com.obpartner.app.model.CalendarSchema
 import java.util.Date
 import java.util.regex.Pattern
 
 /**
- * 日程事件提取器 (与 Freepace CalendarBlock 完全对齐，支持中英属性与日记正文日程)
- * Calendar Event Scanner (Faithfully aligned with Freepace CalendarBlock, supports Chinese keys & body schedules)
+ * 日程事件提取器 (对齐 Freepace CalendarBlock 与 Protocol v1.1 规范)
  */
 object MarkdownEventScanner {
 
@@ -17,8 +18,16 @@ object MarkdownEventScanner {
         fileName: String,
         frontmatter: Map<String, Any>,
         settings: AppSettings,
-        relativePath: String = ""
+        relativePath: String = "",
+        schema: CalendarSchema? = null,
+        source: BridgeSource? = null
     ): CalendarEvent? {
+        val startProp = schema?.startTimeProp?.ifBlank { settings.startTimeProp } ?: settings.startTimeProp
+        val endProp = schema?.endTimeProp?.ifBlank { settings.endTimeProp } ?: settings.endTimeProp
+        val defaultDurationMillis = (schema?.defaultDurationMinutes ?: 60) * 60_000L
+        val allDayThresholdHours = (schema?.allDayThresholdHours ?: 20).toDouble()
+        val customDurationProp = schema?.durationProp?.trim() ?: ""
+
         // 1. 获取日期基准上下文 (优先从 date 字段，其次从文件名如 2026-05-01.md 提取)
         val dateContextStr = frontmatter["date"]?.toString()
             ?: frontmatter["event_date"]?.toString()
@@ -28,8 +37,8 @@ object MarkdownEventScanner {
 
         val baseDate = dateContextStr?.let { CalendarUtils.parseDate(it) }
 
-        // 2. 提取开始时间原始值 (兼容 Freepace 用户常用中英文属性)
-        val startRaw = frontmatter[settings.startTimeProp]
+        // 2. 提取开始时间原始值
+        val startRaw = frontmatter[startProp]
             ?: frontmatter["start_time"]
             ?: frontmatter["startTime"]
             ?: frontmatter["课程开始时间"]
@@ -54,17 +63,13 @@ object MarkdownEventScanner {
                 val (startPart, endPart) = CalendarUtils.splitTimeRange(startRaw.toString())
                 rangeEndStr = endPart
 
-                // 尝试直接解析完整日期时间 (如 2026-05-01T20:45:00)
                 startDate = CalendarUtils.parseDate(startPart)
-
-                // 若直接解析失败，说明可能是纯时间 (如 "20:45" 或 "20:45:00")，与基准日期组合
                 if (startDate == null) {
                     val refDate = baseDate ?: Date()
                     startDate = CalendarUtils.combineDateAndTime(refDate, startPart)
                 }
             }
         } else if (baseDate != null && isLikelyEvent(frontmatter)) {
-            // 没有显式 start_time，但有 date 且声明了 type: Event，视作全天事件
             startDate = baseDate
         }
 
@@ -79,7 +84,7 @@ object MarkdownEventScanner {
         }
 
         if (endDate == null) {
-            val endRaw = frontmatter[settings.endTimeProp]
+            val endRaw = frontmatter[endProp]
                 ?: frontmatter["end_time"]
                 ?: frontmatter["endTime"]
                 ?: frontmatter["课程结束时间"]
@@ -92,26 +97,31 @@ object MarkdownEventScanner {
                 ?: frontmatter["due_date"]
 
             if (endRaw != null) {
-                if (endRaw is Date) {
-                    endDate = endRaw
+                endDate = if (endRaw is Date) {
+                    endRaw
                 } else {
-                    endDate = CalendarUtils.parseDate(endRaw)
+                    CalendarUtils.parseDate(endRaw)
                         ?: CalendarUtils.combineDateAndTime(startDate, endRaw.toString())
                 }
             }
         }
 
-        // 若仍无结束时间，检查是否设置了课时/时长属性 (如 计费课时: "2" 或 duration: 1.5)
+        // 若配置了 durationProp 或存在课时属性，推算结束时间
         if (endDate == null) {
-            val durationRaw = frontmatter["计费课时"]
-                ?: frontmatter["课时"]
-                ?: frontmatter["duration"]
-                ?: frontmatter["时长"]
+            val durationRaw = if (customDurationProp.isNotBlank()) {
+                frontmatter[customDurationProp]
+            } else if (schema == null) {
+                frontmatter["计费课时"]
+                    ?: frontmatter["课时"]
+                    ?: frontmatter["duration"]
+                    ?: frontmatter["时长"]
+            } else {
+                null
+            }
 
             if (durationRaw != null) {
                 val durationNum = durationRaw.toString().trim().replace("\"", "").toDoubleOrNull()
                 if (durationNum != null && durationNum > 0) {
-                    // 若数值 > 10 通常为分钟 (如 45, 60, 90, 120)，若 <= 10 通常为小时 (如 1, 1.5, 2)
                     val durationMillis = if (durationNum > 10) {
                         (durationNum * 60 * 1000L).toLong()
                     } else {
@@ -122,29 +132,30 @@ object MarkdownEventScanner {
             }
         }
 
-        // 默认保底时长：1 小时 (与 Freepace 一致: start.getTime() + 60 * 60 * 1000)
         if (endDate == null) {
-            endDate = Date(startDate.time + 3600000L)
+            endDate = Date(startDate.time + defaultDurationMillis)
         }
 
         val isSameDay = CalendarUtils.isSameDay(startDate, endDate)
         val isCrossDay = !isSameDay
         val durationHours = (endDate.time - startDate.time).toDouble() / (1000 * 60 * 60)
-        val isAllDay = durationHours >= 20 || isCrossDay
+        val isAllDay = durationHours >= allDayThresholdHours || isCrossDay
 
-        // 4. 计算显示文本 displayText (与 Freepace 对齐：支持 displayProp 自定义，为空时 fallback 到 title)
+        // 4. 计算显示文本 displayText (优先 source.displayProp，再 settings.displayProp，再 title/文件名)
+        val effectiveDisplayProp = source?.displayProp?.ifBlank { settings.displayProp } ?: settings.displayProp
         val baseTitle = frontmatter["title"]?.toString()?.takeIf { it.isNotBlank() }
             ?: fileName.removeSuffix(".md").removeSuffix(".markdown")
 
-        val displayText = if (settings.displayProp.isNotBlank()) {
-            frontmatter[settings.displayProp]?.toString()?.takeIf { it.isNotBlank() } ?: baseTitle
+        val displayText = if (effectiveDisplayProp.isNotBlank()) {
+            frontmatter[effectiveDisplayProp]?.toString()?.takeIf { it.isNotBlank() } ?: baseTitle
         } else {
             baseTitle
         }
 
-        // 5. 计算色彩分类标识 colorValue (优先自定义 colorGroupProp，其次学员名、分类或类型)
-        val colorVal = if (settings.colorGroupProp.isNotBlank() && frontmatter[settings.colorGroupProp]?.toString()?.isNotBlank() == true) {
-            frontmatter[settings.colorGroupProp].toString()
+        // 5. 计算色彩分类标识 colorValue
+        val effectiveColorProp = source?.colorGroupProp?.ifBlank { settings.colorGroupProp } ?: settings.colorGroupProp
+        val colorVal = if (effectiveColorProp.isNotBlank() && frontmatter[effectiveColorProp]?.toString()?.isNotBlank() == true) {
+            frontmatter[effectiveColorProp].toString()
         } else {
             frontmatter["student"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: frontmatter["学生姓名"]?.toString()?.takeIf { it.isNotBlank() }
@@ -153,9 +164,17 @@ object MarkdownEventScanner {
                 ?: "default"
         }
 
-        // 6. 保留所有扩展属性 (含文件名)
+        // 6. 保留扩展属性 (含来源元信息，供卡片按目录模板展示与通知过滤)
         val extraData = frontmatter.toMutableMap().apply {
             put("file.name", baseTitle)
+            if (source != null) {
+                put("_source_id", source.id)
+                put("_notify", source.notify)
+                if (source.displayFields.isNotEmpty()) {
+                    put("_display_fields", source.displayFields.joinToString(","))
+                }
+                put("_show_content", source.showContent)
+            }
         }
 
         return CalendarEvent(
@@ -174,8 +193,7 @@ object MarkdownEventScanner {
     }
 
     /**
-     * 从 Markdown 正文（如日记中的 ## 日程安排 或带时间段的任务列表）提取日程事件
-     * Extract calendar events from Markdown body text (e.g. ## 日程安排 or list items with times)
+     * 从 Markdown 正文提取日程事件 (跳过代码块防止误识别，按 schema.parseBodyEvents 控制)
      */
     fun parseBodyEvents(
         filePath: String,
@@ -183,44 +201,44 @@ object MarkdownEventScanner {
         bodyContent: String,
         frontmatter: Map<String, Any>,
         settings: AppSettings,
-        relativePath: String = ""
+        relativePath: String = "",
+        schema: CalendarSchema? = null
     ): List<CalendarEvent> {
+        if (schema != null && !schema.parseBodyEvents) return emptyList()
         if (bodyContent.isBlank()) return emptyList()
 
-        // 确定基准日期 (优先从 frontmatter.date，其次从文件名 2025-02-03.md 提取)
         val dateContextStr = frontmatter["date"]?.toString()
             ?: frontmatter["event_date"]?.toString()
             ?: frontmatter["day"]?.toString()
             ?: CalendarUtils.extractDateFromText(fileName)
 
         val baseDate = dateContextStr?.let { CalendarUtils.parseDate(it) } ?: Date()
+        val keywords = schema?.bodySectionKeywords?.takeIf { it.isNotEmpty() }
+            ?: listOf("日程", "安排", "schedule", "课程", "计划", "timeline")
+        val defaultDurationMillis = (schema?.defaultDurationMinutes ?: 60) * 60_000L
 
         val results = mutableListOf<CalendarEvent>()
-
         val lines = bodyContent.lines()
         var insideScheduleSection = false
+        var insideCodeBlock = false
 
-        // 1. 正则匹配：支持 - [ ] 08:30-10:00 任务标题 或 08:30-10:00 会议 等多种模式
         val rangePattern = Pattern.compile("(?:^|[-*+]\\s+(?:\\[[ xX/]\\]\\s+)?)(?:\\d{4}-\\d{2}-\\d{2}\\s+)?(\\d{1,2}:\\d{2})\\s*(?:-|~|至|到)\\s*(\\d{1,2}:\\d{2})\\s*(.*)$")
         val singlePattern = Pattern.compile("(?:^|[-*+]\\s+(?:\\[[ xX/]\\]\\s+)?)(?:\\d{4}-\\d{2}-\\d{2}\\s+)?(\\d{1,2}:\\d{2})\\s+(.*)$")
 
         for ((lineIndex, rawLine) in lines.withIndex()) {
             val line = rawLine.trim()
-            if (line.isBlank()) continue
+            if (line.startsWith("```")) {
+                insideCodeBlock = !insideCodeBlock
+                continue
+            }
+            if (insideCodeBlock || line.isBlank()) continue
 
-            // 检查标题段落：如 ## 日程安排、### 今日课程 等
             if (line.startsWith("#")) {
                 val headerLower = line.lowercase()
-                insideScheduleSection = headerLower.contains("日程") ||
-                        headerLower.contains("安排") ||
-                        headerLower.contains("schedule") ||
-                        headerLower.contains("课程") ||
-                        headerLower.contains("计划") ||
-                        headerLower.contains("timeline")
+                insideScheduleSection = keywords.any { headerLower.contains(it.lowercase()) }
                 continue
             }
 
-            // 匹配时间段日程
             val rangeMatcher = rangePattern.matcher(line)
             if (rangeMatcher.find()) {
                 val startStr = rangeMatcher.group(1) ?: continue
@@ -228,9 +246,8 @@ object MarkdownEventScanner {
                 val desc = rangeMatcher.group(3)?.trim() ?: ""
 
                 val start = CalendarUtils.combineDateAndTime(baseDate, startStr) ?: continue
-                var end = CalendarUtils.combineDateAndTime(baseDate, endStr) ?: Date(start.time + 3600000L)
+                var end = CalendarUtils.combineDateAndTime(baseDate, endStr) ?: Date(start.time + defaultDurationMillis)
                 if (end.before(start)) {
-                    // 跨天情况 (如 23:00 - 01:00)
                     end = Date(end.time + 24 * 3600000L)
                 }
 
@@ -259,7 +276,6 @@ object MarkdownEventScanner {
                 continue
             }
 
-            // 若在日程专属区块内，支持单时间点匹配 (如 "14:00 客户拜访")
             if (insideScheduleSection) {
                 val singleMatcher = singlePattern.matcher(line)
                 if (singleMatcher.find()) {
@@ -267,7 +283,7 @@ object MarkdownEventScanner {
                     val desc = singleMatcher.group(2)?.trim() ?: ""
 
                     val start = CalendarUtils.combineDateAndTime(baseDate, startStr) ?: continue
-                    val end = Date(start.time + 3600000L) // 默认持续 1 小时
+                    val end = Date(start.time + defaultDurationMillis)
 
                     val cleanTitle = desc.replace(Regex("^[-*+\\s]+"), "").ifBlank {
                         fileName.removeSuffix(".md").removeSuffix(".markdown")
@@ -307,4 +323,3 @@ object MarkdownEventScanner {
         return tags.contains("event", ignoreCase = true) || tags.contains("日程", ignoreCase = true)
     }
 }
-

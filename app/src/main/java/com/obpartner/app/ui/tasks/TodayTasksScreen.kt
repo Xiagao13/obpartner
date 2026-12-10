@@ -75,10 +75,12 @@ fun TodayTasksScreen(
                         HabitCard(
                             habit = habit,
                             onCheckIn = {
-                                val file = File(habit.path)
-                                if (MarkdownWriter.checkInHabit(file, todayStr)) {
-                                    Toast.makeText(context, "打卡成功: ${habit.name}", Toast.LENGTH_SHORT).show()
+                                if (storageManager.toggleHabitCheckIn(habit, todayStr)) {
+                                    val msg = if (habit.isDoneToday) "已取消打卡: ${habit.name}" else "打卡成功: ${habit.name}"
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                     onTaskUpdated()
+                                } else {
+                                    Toast.makeText(context, "写入失败，请检查文件访问权限", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             onClick = {

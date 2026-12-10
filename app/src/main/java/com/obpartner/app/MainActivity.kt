@@ -15,7 +15,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.glance.appwidget.updateAll
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.CalendarEvent
 import com.obpartner.app.model.HabitItem
@@ -27,7 +26,7 @@ import com.obpartner.app.ui.calendar.WeekViewScreen
 import com.obpartner.app.ui.settings.SettingsScreen
 import com.obpartner.app.ui.tasks.TodayTasksScreen
 import com.obpartner.app.ui.theme.OBpartnerTheme
-import com.obpartner.app.widget.*
+import com.obpartner.app.widget.core.WidgetRefreshManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -104,13 +103,9 @@ fun MainAppScreen() {
                     }
                 }
 
-                // 同步刷新桌面微件展示最新数据
+                // 同步刷新所有桌面微件展示最新数据
                 withContext(Dispatchers.IO) {
-                    try { CalendarWidget3x2().updateAll(context) } catch (_: Exception) {}
-                    try { CalendarWidget2x3().updateAll(context) } catch (_: Exception) {}
-                    try { CalendarWidget2x2().updateAll(context) } catch (_: Exception) {}
-                    try { TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
-                    try { TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
+                    WidgetRefreshManager.refreshAll(context)
                 }
             } catch (e: CancellationException) {
                 throw e

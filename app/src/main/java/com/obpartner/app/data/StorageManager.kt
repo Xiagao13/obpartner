@@ -5,8 +5,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
-import androidx.documentfile.provider.DocumentFile
-import androidx.glance.appwidget.updateAll
+import com.obpartner.app.widget.core.WidgetRefreshManager
 import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.model.AppSettings
 import com.obpartner.app.model.BridgeConfig
@@ -430,12 +429,7 @@ class StorageManager(private val context: Context) {
     }
 
     fun notifyTasksWidgetsUpdate() {
-        CoroutineScope(Dispatchers.Main).launch {
-            try { com.obpartner.app.widget.TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
-            try { com.obpartner.app.widget.TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
-            try { com.obpartner.app.widget.TodayTasksWidget().updateAll(context) } catch (_: Exception) {}
-            try { com.obpartner.app.widget.TodayTasksWidget4x2().updateAll(context) } catch (_: Exception) {}
-        }
+        WidgetRefreshManager.refreshTasksAsync(context)
     }
 
     fun getSettings(): AppSettings {

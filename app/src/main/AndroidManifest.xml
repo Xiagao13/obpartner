@@ -45,76 +45,33 @@
             </intent-filter>
         </receiver>
 
-        <!-- 桌面日历组件 3×2 (横版主推) -->
+        <!-- 统一自适应桌面日历微件 -->
         <receiver
-            android:name=".widget.CalendarWidget3x2Receiver"
+            android:name=".widget.calendar.CalendarWidgetReceiver"
             android:enabled="true"
             android:exported="true"
-            android:label="@string/widget_calendar_3x2_title">
+            android:label="@string/widget_calendar_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/calendar_widget_3x2_info" />
+                android:resource="@xml/widget_calendar_info" />
         </receiver>
 
-        <!-- 桌面日历组件 2×3 (竖版主推) -->
+        <!-- 统一自适应桌面待办微件 -->
         <receiver
-            android:name=".widget.CalendarWidget2x3Receiver"
+            android:name=".widget.tasks.TasksWidgetReceiver"
             android:enabled="true"
             android:exported="true"
-            android:label="@string/widget_calendar_2x3_title">
+            android:label="@string/widget_tasks_title">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/calendar_widget_2x3_info" />
+                android:resource="@xml/widget_tasks_info" />
         </receiver>
-
-        <!-- 桌面日历组件 2×2 (方形精简) -->
-        <receiver
-            android:name=".widget.CalendarWidget2x2Receiver"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/widget_calendar_2x2_title">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/calendar_widget_2x2_info" />
-        </receiver>
-
-        <!-- 桌面待办组件 3×2 (横版主推) -->
-        <receiver
-            android:name=".widget.TodayTasksWidget3x2Receiver"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/widget_today_tasks_3x2_title">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/today_tasks_widget_3x2_info" />
-        </receiver>
-
-        <!-- 桌面待办组件 2×2 (方形精简看板) -->
-        <receiver
-            android:name=".widget.TodayTasksWidget2x2Receiver"
-            android:enabled="true"
-            android:exported="true"
-            android:label="@string/widget_today_tasks_2x2_title">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/today_tasks_widget_2x2_info" />
-        </receiver>
-
 
     </application>
 

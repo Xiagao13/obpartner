@@ -28,11 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.AppSettings
-import androidx.glance.appwidget.updateAll
-import com.obpartner.app.widget.*
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * 设置界面 (配置文件夹路径、系统授权、Obsidian 库名、周起始日及属性映射)

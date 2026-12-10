@@ -1,16 +1,9 @@
 <resources>
     <string name="app_name">OBpartner</string>
-    <string name="widget_calendar_3x2_title">日历·今日看板</string>
-    <string name="widget_calendar_3x2_desc">左侧公历农历大看板，右侧今日日程流</string>
-    <string name="widget_calendar_2x3_title">日历·周日程流</string>
-    <string name="widget_calendar_2x3_desc">顶部星期状态胶囊，下部纵向日程流</string>
-    <string name="widget_calendar_2x2_title">日历·速览方块</string>
-    <string name="widget_calendar_2x2_desc">经典精简方块，今日紧急日程看板</string>
-    <string name="widget_today_tasks_3x2_title">待办·今日清单</string>
-    <string name="widget_today_tasks_3x2_desc">今日待办事项列表，一键勾选完成</string>
-    <string name="widget_today_tasks_2x2_title">待办·打卡方块</string>
-    <string name="widget_today_tasks_2x2_desc">今日待办进度与打卡小方块</string>
-
+    <string name="widget_calendar_title">OBpartner 日历</string>
+    <string name="widget_calendar_desc">全尺寸自适应桌面日历，自由拉伸 2×2 / 3×2 / 2×3 / 4×3 并支持日/周/月切换</string>
+    <string name="widget_tasks_title">OBpartner 待办</string>
+    <string name="widget_tasks_desc">全尺寸自适应桌面待办清单，一键勾选完成并同步回写 Obsidian</string>
 
     <string name="tab_calendar">日历</string>
     <string name="tab_tasks">今日任务</string>

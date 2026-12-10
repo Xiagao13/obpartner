@@ -41,6 +41,8 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    scanSummary: String = StorageManager.lastScanSummary,
+    isScanning: Boolean = false,
     onSettingsSaved: () -> Unit
 ) {
     val context = LocalContext.current
@@ -109,13 +111,11 @@ fun SettingsScreen(
         }
     }
 
-    // 检查所有文件访问权限 (Android 11+)
-    val hasAllFilesAccess = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            true
-        }
+    // 检查所有文件访问权限 (Android 11+)，每次重组即时检测
+    val hasAllFilesAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Environment.isExternalStorageManager()
+    } else {
+        true
     }
 
     val scrollState = rememberScrollState()
@@ -177,13 +177,14 @@ fun SettingsScreen(
         }
 
         // 上次扫描结果反馈
-        if (storageManager.lastScanSummary.isNotBlank()) {
+        val displaySummary = if (isScanning) "正在扫描笔记目录，请稍候..." else scanSummary
+        if (displaySummary.isNotBlank()) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = storageManager.lastScanSummary,
+                    text = displaySummary,
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     modifier = Modifier.padding(12.dp)
@@ -534,20 +535,7 @@ fun SettingsScreen(
                     widgetTheme = widgetTheme
                 )
                 storageManager.saveSettings(newSettings)
-
-                // 异步立即触发所有桌面微件全量刷新
-                CoroutineScope(Dispatchers.IO).launch {
-                    try {
-                        CalendarWidget3x2().updateAll(context)
-                        CalendarWidget2x3().updateAll(context)
-                        CalendarWidget2x2().updateAll(context)
-                        TodayTasksWidget3x2().updateAll(context)
-                        TodayTasksWidget2x2().updateAll(context)
-                    } catch (_: Exception) {
-                    }
-                }
-
-                Toast.makeText(context, "配置已保存，桌面组件已同步刷新！", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "配置已保存，正在重新扫描...", Toast.LENGTH_SHORT).show()
                 onSettingsSaved()
             },
             modifier = Modifier.fillMaxWidth().height(48.dp)

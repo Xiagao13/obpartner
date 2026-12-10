@@ -1,6 +1,7 @@
 package com.obpartner.app
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -27,7 +28,9 @@ import com.obpartner.app.ui.settings.SettingsScreen
 import com.obpartner.app.ui.tasks.TodayTasksScreen
 import com.obpartner.app.ui.theme.OBpartnerTheme
 import com.obpartner.app.widget.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -62,46 +65,70 @@ fun MainAppScreen() {
         mutableStateOf(bridgeConfig?.ui?.defaultCalendarView?.ifBlank { "week" } ?: "week")
     }
 
-    var events by remember { mutableStateOf<List<CalendarEvent>>(emptyList()) }
-    var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
-    var habits by remember { mutableStateOf<List<HabitItem>>(emptyList()) }
+    var events by remember { mutableStateOf(storageManager.getCachedVaultFast()) }
+    var tasks by remember { mutableStateOf(storageManager.getCachedTasksFast()) }
+    var habits by remember { mutableStateOf<List<HabitItem>>(StorageManager.cachedHabits ?: emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    var scanSummary by remember { mutableStateOf(StorageManager.lastScanSummary) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
 
-    fun refreshData() {
-        coroutineScope.launch {
+    fun refreshData(showFeedback: Boolean = false) {
+        scanJob?.cancel()
+        scanJob = coroutineScope.launch {
             isLoading = true
-            val (e, t, h) = withContext(Dispatchers.IO) {
-                storageManager.scanVault()
-            }
-            val latestBridge = storageManager.getActiveBridgeConfig()
-            settings = storageManager.getSettings()
-            bridgeConfig = latestBridge
-            events = e
-            tasks = t
-            habits = h
-            isLoading = false
-
-            // 自动为未来日程注册闹钟提醒 (遵循 Bridge v1.1 通知开关与提前分钟数)
-            if (latestBridge?.notifications?.enabled != false) {
-                val advanceMinutes = latestBridge?.notifications?.advanceMinutes ?: 0
-                e.forEach { event ->
-                    notificationHelper.scheduleEventAlarm(event, advanceMinutes)
+            try {
+                val (e, t, h) = withContext(Dispatchers.IO) {
+                    storageManager.scanVault()
                 }
-            }
+                val latestBridge = storageManager.getActiveBridgeConfig()
+                settings = storageManager.getSettings()
+                bridgeConfig = latestBridge
+                events = e
+                tasks = t
+                habits = h
+                scanSummary = StorageManager.lastScanSummary
 
-            // 同步刷新桌面微件展示最新数据
-            withContext(Dispatchers.IO) {
-                try { CalendarWidget3x2().updateAll(context) } catch (_: Exception) {}
-                try { CalendarWidget2x3().updateAll(context) } catch (_: Exception) {}
-                try { CalendarWidget2x2().updateAll(context) } catch (_: Exception) {}
-                try { TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
-                try { TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
+                if (showFeedback && scanSummary.isNotBlank()) {
+                    Toast.makeText(context, scanSummary, Toast.LENGTH_SHORT).show()
+                }
+
+                // 自动为未来日程注册闹钟提醒 (遵循 Bridge v1.1 通知开关与提前分钟数)
+                if (latestBridge?.notifications?.enabled != false) {
+                    val advanceMinutes = latestBridge?.notifications?.advanceMinutes ?: 0
+                    withContext(Dispatchers.IO) {
+                        e.forEach { event ->
+                            try {
+                                notificationHelper.scheduleEventAlarm(event, advanceMinutes)
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+
+                // 同步刷新桌面微件展示最新数据
+                withContext(Dispatchers.IO) {
+                    try { CalendarWidget3x2().updateAll(context) } catch (_: Exception) {}
+                    try { CalendarWidget2x3().updateAll(context) } catch (_: Exception) {}
+                    try { CalendarWidget2x2().updateAll(context) } catch (_: Exception) {}
+                    try { TodayTasksWidget3x2().updateAll(context) } catch (_: Exception) {}
+                    try { TodayTasksWidget2x2().updateAll(context) } catch (_: Exception) {}
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val errText = "扫描异常：${e.message ?: "请检查存储权限与目录配置"}"
+                StorageManager.lastScanSummary = errText
+                scanSummary = errText
+                if (showFeedback) {
+                    Toast.makeText(context, errText, Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                isLoading = false
             }
         }
     }
 
     LaunchedEffect(Unit) {
-        refreshData()
+        refreshData(showFeedback = false)
     }
 
     val openEventInObsidian: (CalendarEvent) -> Unit = { ev ->
@@ -140,7 +167,7 @@ fun MainAppScreen() {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { refreshData() }) {
+                    IconButton(onClick = { refreshData(showFeedback = true) }) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新扫描")
                     }
                 },
@@ -213,10 +240,12 @@ fun MainAppScreen() {
                 }
                 2 -> {
                     SettingsScreen(
+                        scanSummary = scanSummary,
+                        isScanning = isLoading,
                         onSettingsSaved = {
                             settings = storageManager.getSettings()
                             bridgeConfig = storageManager.getActiveBridgeConfig()
-                            refreshData()
+                            refreshData(showFeedback = true)
                         }
                     )
                 }

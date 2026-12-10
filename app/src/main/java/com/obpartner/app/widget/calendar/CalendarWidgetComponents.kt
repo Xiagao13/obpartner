@@ -351,9 +351,9 @@ object CalendarWidgetComponents {
         val timedByDate = dates.map { d -> state.eventsOn(d).filter { !it.isAllDay } }
         val hasAllDay = allDayByDate.any { it.isNotEmpty() }
 
-        val headerHeightDp = if (showLunar) 26f else 18f
-        val allDayHeightDp = if (hasAllDay) 15f else 0f
-        val footerHeightDp = 14f
+        val headerHeightDp = if (showLunar) 22f else 16f
+        val allDayHeightDp = if (hasAllDay) 14f else 0f
+        val footerHeightDp = 12f
         val availableGridHeight = (bodyHeightDp - headerHeightDp - allDayHeightDp - footerHeightDp).coerceAtLeast(65f)
 
         // 计算时间轴窗口（手机 5 小时当前时间相邻窗口；平板 10~12 小时完整窗口）
@@ -363,14 +363,13 @@ object CalendarWidgetComponents {
 
         val windowSpan = when {
             !isLargeHeight -> 5
-            availableGridHeight >= 175f -> 12
+            availableGridHeight >= 155f -> 12
             else -> 10
         }
 
         val defaultBaseStart = if (!isLargeHeight) {
             (nowHour - 1).coerceIn(0, 24 - windowSpan)
         } else {
-            // 平板默认 08:00 起；若全部可见日程偏晚或偏早且未手动翻页，自动贴合
             val allStartHours = timedByDate.flatten().map { ev ->
                 Calendar.getInstance().apply { timeInMillis = ev.start }.get(Calendar.HOUR_OF_DAY)
             }
@@ -388,7 +387,7 @@ object CalendarWidgetComponents {
         val endHour = startHour + windowSpan
         val windowStartMin = startHour * 60
         val windowEndMin = endHour * 60
-        val hourHeightDp = (availableGridHeight / windowSpan).coerceIn(12.5f, 26f)
+        val hourHeightDp = (availableGridHeight / windowSpan).coerceIn(12f, 48f)
         val totalGridHeightDp = hourHeightDp * windowSpan
 
         // 统计窗口外的更早/更晚日程数量，防漏看
@@ -513,21 +512,21 @@ object CalendarWidgetComponents {
             Row(
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .height(totalGridHeightDp.dp)
+                    .defaultWeight()
             ) {
-                // 左侧小时刻度列
+                // 左侧小时刻度列（等权铺满上下全部剩余高度）
                 Column(
                     modifier = GlanceModifier
                         .width(axisWidth)
-                        .height(totalGridHeightDp.dp)
+                        .fillMaxHeight()
                 ) {
                     hourChunks.forEach { chunk ->
-                        Column(modifier = GlanceModifier.fillMaxWidth()) {
+                        Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                             chunk.forEach { h ->
                                 Box(
                                     modifier = GlanceModifier
                                         .fillMaxWidth()
-                                        .height(hourHeightDp.dp),
+                                        .defaultWeight(),
                                     contentAlignment = Alignment.TopCenter
                                 ) {
                                     Text(
@@ -544,12 +543,11 @@ object CalendarWidgetComponents {
                     }
                 }
 
-                // 各天时间列
+                // 各天时间列（等权铺满上下全部剩余高度）
                 dates.forEachIndexed { idx, date ->
                     val isToday = CalendarUtils.isSameDay(date, state.today)
                     val colBg = if (isToday) theme.accent.copy(alpha = 0.08f) else theme.cardBg.copy(alpha = 0.25f)
 
-                    // 过滤出与当前时间窗口重叠的日程（最多 6 条，保证 Box 子节点 <= 8）
                     val visibleEvents = timedByDate[idx]
                         .filter { ev ->
                             val (sMin, eMin) = eventMinutesOfDay(ev)
@@ -560,17 +558,17 @@ object CalendarWidgetComponents {
                     Box(
                         modifier = GlanceModifier
                             .defaultWeight()
-                            .height(totalGridHeightDp.dp)
+                            .fillMaxHeight()
                             .padding(horizontal = 0.5.dp)
                             .background(colBg)
                             .cornerRadius(3.dp)
                     ) {
-                        // Child 0: 小时横向网格参考线（分组嵌套，永不超 8 子节点）
+                        // Child 0: 小时横向网格参考线（等权铺满高度，分组嵌套永不超 8 子节点）
                         Column(modifier = GlanceModifier.fillMaxSize()) {
                             hourChunks.forEach { chunk ->
-                                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                                Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                                     chunk.forEach { _ ->
-                                        Column(modifier = GlanceModifier.fillMaxWidth().height(hourHeightDp.dp)) {
+                                        Column(modifier = GlanceModifier.fillMaxWidth().defaultWeight()) {
                                             Box(
                                                 modifier = GlanceModifier
                                                     .fillMaxWidth()

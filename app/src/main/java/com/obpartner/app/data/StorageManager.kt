@@ -505,9 +505,13 @@ class StorageManager(private val context: Context) {
             putString("display_fields", settings.displayFields)
             putBoolean("show_content", settings.showContent)
             putString("widget_theme", settings.widgetTheme)
-            apply()
+            commit()
         }
         invalidateCache()
+    }
+
+    fun saveWidgetThemeOnly(themeId: String) {
+        prefs.edit().putString("widget_theme", themeId).commit()
     }
 
     fun getCachedVault(forceRefresh: Boolean = false): Triple<List<CalendarEvent>, List<TaskItem>, List<HabitItem>> {

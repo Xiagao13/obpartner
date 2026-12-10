@@ -422,7 +422,11 @@ fun SettingsScreen(
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
                                 )
                                 .border(if (isSelected) 2.dp else 1.dp, borderColor, RoundedCornerShape(10.dp))
-                                .clickable { widgetTheme = t.id }
+                                .clickable {
+                                    widgetTheme = t.id
+                                    storageManager.saveWidgetThemeOnly(t.id)
+                                    com.obpartner.app.widget.core.WidgetRefreshManager.refreshAllAsync(context)
+                                }
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -579,7 +583,8 @@ fun SettingsScreen(
                     widgetTheme = widgetTheme
                 )
                 storageManager.saveSettings(newSettings)
-                Toast.makeText(context, "配置已保存，正在重新扫描...", Toast.LENGTH_SHORT).show()
+                com.obpartner.app.widget.core.WidgetRefreshManager.refreshAllAsync(context)
+                Toast.makeText(context, "配置与微件样式已保存，正在同步...", Toast.LENGTH_SHORT).show()
                 onSettingsSaved()
             },
             modifier = Modifier.fillMaxWidth().height(48.dp)

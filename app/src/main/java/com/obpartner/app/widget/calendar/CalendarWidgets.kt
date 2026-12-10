@@ -45,23 +45,23 @@ class CalendarWidget2x2 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val events = storageManager.getCachedVaultFast()
-        val settings = storageManager.getSettings()
-        val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
-            val size = LocalSize.current
-            val isTabletWidth = size.width >= 200.dp
-            val isWideTablet = size.width >= 265.dp
-            val isLargeHeight = size.height >= 185.dp
-            val dayCount = when {
-                isWideTablet -> 7
-                isTabletWidth -> 5
-                else -> 3
-            }
-
             val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val settings = storageManager.getSettings()
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: settings.widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
+            val events = storageManager.getCachedVaultFast()
+            val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
+
+            val size = LocalSize.current
+            val isTabletWidth = size.width >= 195.dp
+            val isLargeHeight = size.height >= 185.dp
+            // 手机 2×2 固定 3 天（昨/今/明），平板 2×2 固定 5 天（不跳 7 天，7 天留给 4×2 / 4×4）
+            val dayCount = if (isTabletWidth) 5 else 3
+
             val rawState = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "multi")
             val activeMode = if (rawState.viewMode == "month") "month" else "multi"
             val multiDates = rawState.getMultiDayDates(dayCount)
@@ -74,9 +74,9 @@ class CalendarWidget2x2 : GlanceAppWidget() {
                 "${fmt.format(multiDates.first())}-${SimpleDateFormat("d", Locale.getDefault()).format(multiDates.last())}"
             }
 
-            val multiLabel = if (dayCount >= 7) "周" else "${dayCount}日"
+            val multiLabel = "${dayCount}日"
             val outerInset = if (isLargeHeight) 16f else 12f
-            val headerReserve = if (isLargeHeight) 24f else 20f
+            val headerReserve = if (isLargeHeight) 20f else 18f
             val bodyHeightDp = (size.height.value - outerInset - headerReserve).coerceAtLeast(95f)
 
             WidgetGlassShell(
@@ -263,16 +263,19 @@ class CalendarWidget4x2 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val events = storageManager.getCachedVaultFast()
-        val settings = storageManager.getSettings()
-        val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
+            val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val settings = storageManager.getSettings()
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: settings.widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
+            val events = storageManager.getCachedVaultFast()
+            val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
+
             val size = LocalSize.current
             val isLargeHeight = size.height >= 185.dp
-
-            val prefs = currentState<Preferences>()
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "week")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
 
@@ -405,14 +408,18 @@ class CalendarWidget4x4 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val events = storageManager.getCachedVaultFast()
-        val settings = storageManager.getSettings()
-        val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
-            val size = LocalSize.current
             val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val settings = storageManager.getSettings()
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: settings.widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
+            val events = storageManager.getCachedVaultFast()
+            val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
+
+            val size = LocalSize.current
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "month")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
 
@@ -584,13 +591,16 @@ class CalendarWidget4x1 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val events = storageManager.getCachedVaultFast()
-        val settings = storageManager.getSettings()
-        val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
             val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val settings = storageManager.getSettings()
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: settings.widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
+            val events = storageManager.getCachedVaultFast()
+            val colorMap = storageManager.getActiveBridgeConfig()?.ui?.colorMap ?: emptyMap()
             val state = CalendarWidgetStateBuilder.build(prefs, events, settings.weekStartsOn, defaultMode = "day")
             val openAppIntent = Intent(context, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK }
             val nowMs = state.today.time

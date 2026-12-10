@@ -54,12 +54,15 @@ class TasksWidget2x2 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val settings = storageManager.getSettings()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
+            val prefs = currentState<Preferences>()
             @Suppress("UNUSED_VARIABLE")
-            val versionTs = currentState<Preferences>()[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
+            val versionTs = prefs[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: storageManager.getRawLocalSettings().widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
             val tasks = storageManager.getCachedTasksFast()
             val pending = tasks.filter { !it.isCompleted }.sortedWith(
                 compareByDescending<TaskItem> { it.isOverdue }.thenBy { it.explicitEnd ?: Long.MAX_VALUE }
@@ -130,12 +133,15 @@ class TasksWidget4x2 : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val storageManager = StorageManager(context)
-        val settings = storageManager.getSettings()
-        val theme = ColorUtils.getWidgetTheme(settings.widgetTheme)
 
         provideContent {
+            val prefs = currentState<Preferences>()
             @Suppress("UNUSED_VARIABLE")
-            val versionTs = currentState<Preferences>()[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
+            val versionTs = prefs[TasksWidgetKeys.LAST_UPDATED_TS] ?: 0L
+            @Suppress("UNUSED_VARIABLE")
+            val refreshTick = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.REFRESH_TICK] ?: 0L
+            val themeId = prefs[com.obpartner.app.widget.core.WidgetGlobalKeys.THEME_ID] ?: storageManager.getRawLocalSettings().widgetTheme
+            val theme = ColorUtils.getWidgetTheme(themeId)
             val tasks = storageManager.getCachedTasksFast()
             val pending = tasks.filter { !it.isCompleted }.sortedWith(
                 compareByDescending<TaskItem> { it.isOverdue }.thenBy { it.explicitEnd ?: Long.MAX_VALUE }

@@ -86,24 +86,15 @@ data class CalendarWidgetUiState(
 
 object CalendarWidgetStateBuilder {
 
-    fun build(
-        prefs: Preferences,
-        events: List<CalendarEvent>,
-        weekStartsOn: String,
-        defaultMode: String
-    ): CalendarWidgetUiState {
-        val viewMode = prefs[CalendarWidgetKeys.VIEW_MODE] ?: defaultMode
-        val dayOffset = prefs[CalendarWidgetKeys.DAY_OFFSET] ?: 0
-        val weekOffset = prefs[CalendarWidgetKeys.WEEK_OFFSET] ?: 0
-        val monthOffset = prefs[CalendarWidgetKeys.MONTH_OFFSET] ?: 0
-        val multiDayOffset = prefs[CalendarWidgetKeys.MULTI_DAY_OFFSET] ?: 0
-        val hourShift = prefs[CalendarWidgetKeys.HOUR_SHIFT] ?: 0
-        val selectedDayTs = prefs[CalendarWidgetKeys.SELECTED_DAY_TS] ?: 0L
-        val selectedDate = if (selectedDayTs > 0L) Date(selectedDayTs) else null
+    @Volatile
+    private var cachedEventsRef: List<CalendarEvent>? = null
+    @Volatile
+    private var cachedEventsByDayKey: Map<String, List<CalendarEvent>> = emptyMap()
 
-        val today = Date()
-
-        // 按日期建立 O(1) 分组索引（完整支持跨天/多天日程覆盖其跨越的每一天，单事件上限 60 天防异常数据）
+    private fun getOrBuildEventsIndex(events: List<CalendarEvent>): Map<String, List<CalendarEvent>> {
+        if (events === cachedEventsRef) {
+            return cachedEventsByDayKey
+        }
         val grouped = HashMap<String, MutableList<CalendarEvent>>(events.size.coerceAtLeast(16))
         val cursorCal = Calendar.getInstance()
         val endCal = Calendar.getInstance()
@@ -129,35 +120,84 @@ object CalendarWidgetStateBuilder {
                 guard++
             }
         }
-        val eventsByDayKey = grouped.mapValues { (_, list) -> list.sortedBy { it.start } }
+        val built = grouped.mapValues { (_, list) -> list.sortedBy { it.start } }
+        cachedEventsByDayKey = built
+        cachedEventsRef = events
+        return built
+    }
 
-        val targetDay = Calendar.getInstance().apply {
-            time = today
-            add(Calendar.DAY_OF_YEAR, dayOffset)
-        }.time
+    fun build(
+        prefs: Preferences,
+        events: List<CalendarEvent>,
+        weekStartsOn: String,
+        defaultMode: String
+    ): CalendarWidgetUiState {
+        val viewMode = prefs[CalendarWidgetKeys.VIEW_MODE] ?: defaultMode
+        val dayOffset = prefs[CalendarWidgetKeys.DAY_OFFSET] ?: 0
+        val weekOffset = prefs[CalendarWidgetKeys.WEEK_OFFSET] ?: 0
+        val monthOffset = prefs[CalendarWidgetKeys.MONTH_OFFSET] ?: 0
+        val multiDayOffset = prefs[CalendarWidgetKeys.MULTI_DAY_OFFSET] ?: 0
+        val hourShift = prefs[CalendarWidgetKeys.HOUR_SHIFT] ?: 0
+        val selectedDayTs = prefs[CalendarWidgetKeys.SELECTED_DAY_TS] ?: 0L
+        val selectedDate = if (selectedDayTs > 0L) Date(selectedDayTs) else null
+
+        val today = Date()
+
+        // O(1) 复用内存日历分组索引，切换按钮/翻页/切视图时零重复扫描
+        val eventsByDayKey = getOrBuildEventsIndex(events)
+
+        val targetDay = if (dayOffset == 0) {
+            today
+        } else {
+            Calendar.getInstance().apply {
+                time = today
+                add(Calendar.DAY_OF_YEAR, dayOffset)
+            }.time
+        }
         val targetDayLunar = LunarHelper.getLunarDetails(targetDay)
         val todayLunar = if (dayOffset == 0) targetDayLunar else LunarHelper.getLunarDetails(today)
 
         val dayEvents = eventsByDayKey[CalendarWidgetUiState.dayKey(targetDay)].orEmpty()
-        val todayEvents = eventsByDayKey[CalendarWidgetUiState.dayKey(today)].orEmpty()
+        val todayEvents = if (dayOffset == 0) dayEvents else eventsByDayKey[CalendarWidgetUiState.dayKey(today)].orEmpty()
 
-        val targetWeekDate = Calendar.getInstance().apply {
-            time = today
-            add(Calendar.WEEK_OF_YEAR, weekOffset)
-        }.time
-        val weekDates = CalendarUtils.getWeekDates(targetWeekDate, weekStartsOn)
-        val weekEvents = weekDates.flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it)].orEmpty() }
+        // 按当前视图按需构建周/月数据结构，非对应视图零冗余计算
+        val needWeek = viewMode == "week" || viewMode == "multi"
+        val weekDates = if (needWeek) {
+            val targetWeekDate = if (weekOffset == 0) {
+                today
+            } else {
+                Calendar.getInstance().apply {
+                    time = today
+                    add(Calendar.WEEK_OF_YEAR, weekOffset)
+                }.time
+            }
+            CalendarUtils.getWeekDates(targetWeekDate, weekStartsOn)
+        } else {
+            emptyList()
+        }
+        val weekEvents = if (viewMode == "week") {
+            weekDates.flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it)].orEmpty() }
+        } else {
+            emptyList()
+        }
 
-        val targetMonthCal = Calendar.getInstance().apply {
+        val targetMonthDate = Calendar.getInstance().apply {
             time = today
             set(Calendar.DAY_OF_MONTH, 1)
             add(Calendar.MONTH, monthOffset)
+        }.time
+        val monthCells = if (viewMode == "month") {
+            CalendarUtils.generateMonthCells(targetMonthDate, weekStartsOn)
+        } else {
+            emptyList()
         }
-        val targetMonthDate = targetMonthCal.time
-        val monthCells = CalendarUtils.generateMonthCells(targetMonthDate, weekStartsOn)
-        val monthEvents = monthCells
-            .filter { it.isCurrentMonth }
-            .flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it.date)].orEmpty() }
+        val monthEvents = if (viewMode == "month") {
+            monthCells
+                .filter { it.isCurrentMonth }
+                .flatMap { eventsByDayKey[CalendarWidgetUiState.dayKey(it.date)].orEmpty() }
+        } else {
+            emptyList()
+        }
 
         val selectedDayEvents = if (selectedDate != null) {
             eventsByDayKey[CalendarWidgetUiState.dayKey(selectedDate)].orEmpty()

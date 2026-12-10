@@ -6,21 +6,28 @@ import com.nlf.calendar.util.HolidayUtil
 import com.obpartner.app.model.LunarDetails
 import java.util.Calendar
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 农历与节气节假日计算辅助类 (1:1 精确复刻 Freepace getLunarDetails)
+ * 农历与节气节假日计算辅助类 (1:1 精确复刻 Freepace getLunarDetails + 内存 O(1) 缓存)
  * Lunar and Solar Term Helper (Faithfully ported 1:1 from Freepace getLunarDetails)
  */
 object LunarHelper {
 
+    private val cache = ConcurrentHashMap<Int, LunarDetails>(128)
+
     /**
-     * 获取指定日期的农历、节气与节假日详细信息
-     * Get Lunar Date, Term, Festival and Holiday information for a specific date
-     *
-     * @param date 公历日期 / Gregorian date
-     * @return 农历详情包装对象 / Lunar details wrapper
+     * 获取指定日期的农历、节气与节假日详细信息（按年月日缓存，消除月视图 42 格重复计算延迟）
      */
     fun getLunarDetails(date: Date): LunarDetails {
+        val cal = Calendar.getInstance().apply { time = date }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val key = year * 10000 + month * 100 + day
+
+        cache[key]?.let { return it }
+
         val lunar = Lunar.fromDate(date)
         val solar = Solar.fromDate(date)
 
@@ -51,11 +58,6 @@ object LunarHelper {
         }
 
         // 4. 国家法定调休与放假检查 / Official Work/Holiday Status
-        val cal = Calendar.getInstance().apply { time = date }
-        val year = cal.get(Calendar.YEAR)
-        val month = cal.get(Calendar.MONTH) + 1
-        val day = cal.get(Calendar.DAY_OF_MONTH)
-
         val holiday = HolidayUtil.getHoliday(year, month, day)
         val holidayStatus = when {
             holiday == null -> null
@@ -65,10 +67,15 @@ object LunarHelper {
 
         val fullLunar = "${lunar.yearInGanZhi}年${lunar.monthInChinese}月${lunar.dayInChinese}"
 
-        return LunarDetails(
+        val details = LunarDetails(
             text = text,
             holidayStatus = holidayStatus,
             fullLunarDate = fullLunar
         )
+        if (cache.size > 512) {
+            cache.clear()
+        }
+        cache[key] = details
+        return details
     }
 }

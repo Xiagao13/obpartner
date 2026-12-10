@@ -60,6 +60,8 @@ class StorageManager(private val context: Context) {
         @Volatile
         var cachedBridgeConfig: BridgeConfig? = null
         @Volatile
+        var cachedSettings: AppSettings? = null
+        @Volatile
         var lastScanTimestamp: Long = 0L
         @Volatile
         var lastScanSummary: String = ""
@@ -74,6 +76,7 @@ class StorageManager(private val context: Context) {
             cachedTasks = null
             cachedHabits = null
             cachedBridgeConfig = null
+            cachedSettings = null
             lastScanTimestamp = 0L
             fileCache.clear()
         }
@@ -173,6 +176,7 @@ class StorageManager(private val context: Context) {
 
         if (jsonText.isNullOrBlank()) {
             cachedBridgeConfig = null
+            cachedSettings = null
             prefs.edit().remove("bridge_config_json").apply()
             return null
         }
@@ -180,6 +184,7 @@ class StorageManager(private val context: Context) {
         val parsed = BridgeConfig.parse(jsonText)
         if (parsed != null) {
             cachedBridgeConfig = parsed
+            cachedSettings = null
             prefs.edit().putString("bridge_config_json", jsonText).apply()
         }
         return parsed
@@ -433,6 +438,7 @@ class StorageManager(private val context: Context) {
     }
 
     fun getSettings(): AppSettings {
+        cachedSettings?.let { return it }
         val raw = AppSettings(
             obsidianVaultName = prefs.getString("obsidian_vault", "") ?: "",
             vaultPath = prefs.getString("vault_path", "") ?: "",
@@ -451,21 +457,27 @@ class StorageManager(private val context: Context) {
             widgetTheme = prefs.getString("widget_theme", "glass") ?: "glass"
         )
 
-        val bridge = getActiveBridgeConfig() ?: return raw
-        val primaryCalSource = bridge.sources.firstOrNull { it.supportsCalendar() }
-        return raw.copy(
-            obsidianVaultName = bridge.vaultName.ifBlank { raw.obsidianVaultName },
-            weekStartsOn = bridge.ui.weekStartsOn.ifBlank { raw.weekStartsOn },
-            defaultStartHour = bridge.ui.defaultStartHour,
-            startTimeProp = bridge.schema.calendar.startTimeProp.ifBlank { raw.startTimeProp },
-            endTimeProp = bridge.schema.calendar.endTimeProp.ifBlank { raw.endTimeProp },
-            taskStartKey = bridge.schema.task.startDateProp.ifBlank { raw.taskStartKey },
-            taskEndKey = bridge.schema.task.dueDateProp.ifBlank { raw.taskEndKey },
-            colorGroupProp = primaryCalSource?.colorGroupProp?.ifBlank { raw.colorGroupProp } ?: raw.colorGroupProp,
-            displayProp = primaryCalSource?.displayProp?.ifBlank { raw.displayProp } ?: raw.displayProp,
-            displayFields = primaryCalSource?.displayFields?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: raw.displayFields,
-            showContent = primaryCalSource?.showContent ?: raw.showContent
-        )
+        val bridge = getActiveBridgeConfig()
+        val resolved = if (bridge == null) {
+            raw
+        } else {
+            val primaryCalSource = bridge.sources.firstOrNull { it.supportsCalendar() }
+            raw.copy(
+                obsidianVaultName = bridge.vaultName.ifBlank { raw.obsidianVaultName },
+                weekStartsOn = bridge.ui.weekStartsOn.ifBlank { raw.weekStartsOn },
+                defaultStartHour = bridge.ui.defaultStartHour,
+                startTimeProp = bridge.schema.calendar.startTimeProp.ifBlank { raw.startTimeProp },
+                endTimeProp = bridge.schema.calendar.endTimeProp.ifBlank { raw.endTimeProp },
+                taskStartKey = bridge.schema.task.startDateProp.ifBlank { raw.taskStartKey },
+                taskEndKey = bridge.schema.task.dueDateProp.ifBlank { raw.taskEndKey },
+                colorGroupProp = primaryCalSource?.colorGroupProp?.ifBlank { raw.colorGroupProp } ?: raw.colorGroupProp,
+                displayProp = primaryCalSource?.displayProp?.ifBlank { raw.displayProp } ?: raw.displayProp,
+                displayFields = primaryCalSource?.displayFields?.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: raw.displayFields,
+                showContent = primaryCalSource?.showContent ?: raw.showContent
+            )
+        }
+        cachedSettings = resolved
+        return resolved
     }
 
     fun getRawLocalSettings(): AppSettings {
@@ -512,6 +524,7 @@ class StorageManager(private val context: Context) {
 
     fun saveWidgetThemeOnly(themeId: String) {
         prefs.edit().putString("widget_theme", themeId).commit()
+        cachedSettings = null
     }
 
     fun getCachedVault(forceRefresh: Boolean = false): Triple<List<CalendarEvent>, List<TaskItem>, List<HabitItem>> {

@@ -5,9 +5,10 @@ import com.obpartner.app.model.CalendarEvent
 import java.util.Date
 
 /**
- * 统一的日程展示内容格式化器（App 内日/周/月视图与桌面小组件共用）
- * 核心规则：默认不展示笔记文件名，仅展示时间与用户约定的展示字段（displayProp / displayFields）。
- * 仅当事件属于正文行内日程，或所有约定字段均无值时，才回退到 event.title 避免空白卡片。
+ * 统一的日程展示内容格式化器（对齐 Freepace CalendarBlock.tsx 渲染规范）
+ * 核心规则：
+ * 1. 默认不显示笔记文件名（file.name），仅当用户在 displayFields 中显式配置 file.name，或所有约定字段均为空时才兜底。
+ * 2. 扩展字段直接展示字段值（如 "张三"、"钢琴房"），不附加 "key:" 前缀，保持与 Freepace 一致且紧凑。
  */
 object CalendarDisplayFormatter {
 
@@ -53,43 +54,42 @@ object CalendarDisplayFormatter {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
-        val values = mutableListOf<Pair<String, String>>()
+        val values = mutableListOf<String>()
         val seenValues = LinkedHashSet<String>()
 
-        // 1. 优先读取显式指定的 displayProp（如 student）
+        // 1. 若显式配置了 displayProp，优先作为主标题
         if (configuredDisplayProp.isNotEmpty()) {
             val v = event.extraData[configuredDisplayProp]?.toString()?.trim()
             if (!v.isNullOrBlank() && seenValues.add(v)) {
-                values.add(configuredDisplayProp to v)
+                values.add(v)
             }
         }
 
-        // 2. 读取配置的 displayFields（默认 student, 上课位置, 计价）
+        // 2. 按顺序提取配置的 displayFields 值（不带 key: 前缀，对齐 CalendarBlock.tsx）
         for (key in fieldKeys) {
-            // 默认不把 file.name 当成展示字段，除非用户显式写了 file.name
             if (key.equals("file.name", ignoreCase = true)) {
                 if (fileName.isNotBlank() && seenValues.add(fileName)) {
-                    values.add(key to fileName)
+                    values.add(fileName)
                 }
                 continue
             }
             val v = event.extraData[key]?.toString()?.trim()
             if (!v.isNullOrBlank() && seenValues.add(v)) {
-                values.add(key to v)
+                values.add(v)
             }
         }
 
-        // 3. 若 displayText 在扫描阶段已被 Bridge 显式解析为非文件名内容，则纳入
+        // 3. 若扫描阶段已有非文件名的 displayText，补充进去
         val scannedDisplay = event.displayText.trim()
         if (values.isEmpty() && scannedDisplay.isNotEmpty() && scannedDisplay != fileName) {
             if (seenValues.add(scannedDisplay)) {
-                values.add("" to scannedDisplay)
+                values.add(scannedDisplay)
             }
         }
 
-        // 4. 组装主内容与详情行（若所有约定字段均缺失，仅在最后兜底回退到 title 防止空白）
+        // 4. 兜底：若所有约定字段均缺失，回退到 title 避免卡片空白
         val primaryContent = if (values.isNotEmpty()) {
-            values.first().second
+            values.first()
         } else {
             event.title.ifBlank { scannedDisplay }
         }
@@ -98,15 +98,13 @@ object CalendarDisplayFormatter {
             ?: settings.showContent
 
         val detailLines = if (showExtra && values.size > 1) {
-            values.drop(1).map { (k, v) ->
-                if (k.isNotEmpty()) "$k: $v" else v
-            }
+            values.drop(1)
         } else {
             emptyList()
         }
 
         val compactInline = if (values.isNotEmpty()) {
-            values.take(2).joinToString(" · ") { it.second }
+            values.take(2).joinToString(" · ")
         } else {
             primaryContent
         }

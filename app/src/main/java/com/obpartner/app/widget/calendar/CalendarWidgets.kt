@@ -321,6 +321,29 @@ class CalendarWidget4x2 : GlanceAppWidget() {
                             .defaultWeight()
                             .clickable(actionStartActivity(openAppIntent))
                     )
+                    Box(
+                        modifier = GlanceModifier
+                            .width(26.dp)
+                            .height(26.dp)
+                            .background(theme.pillBg)
+                            .cornerRadius(8.dp)
+                            .clickable(
+                                actionRunCallback<CalendarWidgetAction>(
+                                    actionParametersOf(
+                                        CalendarWidgetAction.actionKey to "sync_vault",
+                                        CalendarWidgetAction.widgetKindKey to "4x2"
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "↻",
+                            style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.width(4.dp))
                     CalendarWidgetComponents.ViewModeTabs(
                         modes = listOf("day" to "日", "week" to "周", "month" to "月"),
                         activeMode = state.viewMode,
@@ -474,6 +497,29 @@ class CalendarWidget4x4 : GlanceAppWidget() {
                             maxLines = 1
                         )
                     }
+                    Box(
+                        modifier = GlanceModifier
+                            .width(28.dp)
+                            .height(28.dp)
+                            .background(theme.pillBg)
+                            .cornerRadius(8.dp)
+                            .clickable(
+                                actionRunCallback<CalendarWidgetAction>(
+                                    actionParametersOf(
+                                        CalendarWidgetAction.actionKey to "sync_vault",
+                                        CalendarWidgetAction.widgetKindKey to "4x4"
+                                    )
+                                )
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "↻",
+                            style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.width(4.dp))
                     CalendarWidgetComponents.ViewModeTabs(
                         modes = listOf("day" to "日", "week" to "周", "month" to "月"),
                         activeMode = state.viewMode,

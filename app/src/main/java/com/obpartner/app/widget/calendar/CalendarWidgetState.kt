@@ -14,6 +14,7 @@ import com.obpartner.app.calendar.CalendarUtils
 import com.obpartner.app.calendar.LunarHelper
 import com.obpartner.app.model.CalendarEvent
 import com.obpartner.app.model.LunarDetails
+import com.obpartner.app.worker.VaultSyncWorker
 import java.util.Calendar
 import java.util.Date
 
@@ -246,6 +247,11 @@ class CalendarWidgetAction : ActionCallback {
         val action = parameters[actionKey] ?: return
         val widgetKind = parameters[widgetKindKey] ?: "4x4"
         val stepDays = parameters[stepDaysKey] ?: 3
+
+        if (action == "sync_vault") {
+            VaultSyncWorker.triggerImmediateSync(context)
+            return
+        }
         val defaultMode = when (widgetKind) {
             "1x2" -> "day"
             "2x2" -> "multi"
@@ -330,6 +336,10 @@ class CalendarWidgetAction : ActionCallback {
                 }
             }
             mutable
+        }
+
+        if (action == "reset_today") {
+            VaultSyncWorker.triggerImmediateSync(context)
         }
 
         try {

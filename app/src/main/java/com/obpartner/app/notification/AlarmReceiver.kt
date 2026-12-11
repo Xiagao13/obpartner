@@ -4,15 +4,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.obpartner.app.data.StorageManager
+import com.obpartner.app.worker.VaultSyncWorker
 
 /**
- * 精准闹钟广播接收器（支持开机后自动重建未来日程闹钟）
+ * 精准闹钟广播接收器（支持开机后自动重建未来日程闹钟与后台同步调度）
  */
 class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED -> {
+                VaultSyncWorker.schedulePeriodic(context)
+                VaultSyncWorker.triggerImmediateSync(context)
                 val storageManager = StorageManager(context)
                 val bridge = storageManager.getActiveBridgeConfig()
                 if (bridge?.notifications?.enabled == false) return

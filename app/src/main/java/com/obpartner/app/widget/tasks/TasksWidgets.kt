@@ -39,6 +39,7 @@ import com.obpartner.app.data.StorageManager
 import com.obpartner.app.model.TaskItem
 import com.obpartner.app.widget.core.WidgetGlassShell
 import com.obpartner.app.widget.core.WidgetRefreshManager
+import com.obpartner.app.worker.VaultSyncWorker
 import java.util.Date
 
 object TasksWidgetKeys {
@@ -86,6 +87,22 @@ class TasksWidget2x2 : GlanceAppWidget() {
                         maxLines = 1,
                         modifier = GlanceModifier.defaultWeight()
                     )
+                    Box(
+                        modifier = GlanceModifier
+                            .width(24.dp)
+                            .height(22.dp)
+                            .background(theme.pillBg)
+                            .cornerRadius(6.dp)
+                            .clickable(actionRunCallback<SyncTasksWidgetAction>()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "↻",
+                            style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.width(4.dp))
                     Text(
                         text = "↗",
                         style = TextStyle(color = ColorProvider(theme.accent), fontSize = 11.sp, fontWeight = FontWeight.Bold),
@@ -170,6 +187,22 @@ class TasksWidget4x2 : GlanceAppWidget() {
                         maxLines = 1,
                         modifier = GlanceModifier.defaultWeight()
                     )
+                    Box(
+                        modifier = GlanceModifier
+                            .width(26.dp)
+                            .height(24.dp)
+                            .background(theme.pillBg)
+                            .cornerRadius(6.dp)
+                            .clickable(actionRunCallback<SyncTasksWidgetAction>()),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "↻",
+                            style = TextStyle(color = ColorProvider(theme.headerText), fontSize = 13.sp, fontWeight = FontWeight.Bold),
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = GlanceModifier.width(6.dp))
                     Text(
                         text = "App ↗",
                         style = TextStyle(color = ColorProvider(theme.accent), fontSize = 10.5.sp, fontWeight = FontWeight.Bold),
@@ -305,6 +338,15 @@ class ToggleTaskAction : ActionCallback {
             }
         }
         WidgetRefreshManager.refreshTasks(context)
+    }
+}
+
+/**
+ * 桌面待办一键后台同步回调（不开 App 即可增量扫描 Obsidian 并刷新全部组件）
+ */
+class SyncTasksWidgetAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        VaultSyncWorker.triggerImmediateSync(context)
     }
 }
 
